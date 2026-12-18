@@ -3,32 +3,39 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WikiGraph</title>
+  <title>WikiMind</title>
   <link rel="stylesheet" href="popup.css" />
 </head>
 <body>
   <div class="popup-shell">
     <header>
-      <h1>WikiGraph</h1>
-      <p>Track Wikipedia pages into the selected session.</p>
+      <p class="eyebrow">LOCAL TRACKER</p>
+      <h1>WikiMind</h1>
     </header>
 
     <section class="field">
       <label for="sessionInput">Active session</label>
-      <input id="sessionInput" placeholder="default" />
-      <div class="button-row">
-        <button id="saveButton" type="button">Save session</button>
+      <div class="session-row">
+        <input id="sessionInput" placeholder="default" />
+        <button id="saveButton" type="button">Save</button>
       </div>
     </section>
 
     <section class="field">
-      <div class="page-label">Current page</div>
+      <div class="page-label">Current Wikipedia page</div>
       <div id="pageInfo" class="page-info">Loading...</div>
     </section>
 
     <section class="field">
-      <div class="page-label">Last tracked page</div>
-      <div id="lastTrackedInfo" class="page-info">Not tracked yet.</div>
+      <div class="page-label">Article status</div>
+      <select id="statusSelect">
+        <option value="">Choose status</option>
+        <option value="completed">Completed</option>
+        <option value="currently_reading">Currently reading</option>
+        <option value="unfinished">Unfinished</option>
+        <option value="saved_for_later">Saved for later</option>
+      </select>
+      <button id="statusButton" type="button">Apply status</button>
     </section>
 
     <section class="field">
@@ -42,7 +49,6 @@
 
     <div id="status" class="status"></div>
   </div>
-
   <script src="popup.js"></script>
 </body>
 </html>
