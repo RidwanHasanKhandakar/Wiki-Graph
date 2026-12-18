@@ -3,6 +3,7 @@ import cytoscape from 'cytoscape';
 
 const API_URL = 'http://127.0.0.1:8000';
 const GRAPH_POSITIONS_KEY = 'wikimind.graph.positions.v1';
+const THEME_STORAGE_KEY = 'wikimind.theme.v1';
 const ARTICLE_PREVIEW_CACHE_KEY = 'wikimind.article-previews.v1';
 const ARTICLE_PREVIEW_CACHE_TTL = 24 * 60 * 60 * 1000;
 const ARTICLE_PREVIEW_CACHE_LIMIT = 100;
@@ -19,6 +20,179 @@ const statusColors = {
   estimated_unfinished: '#BDA465',
   unknown: '#46545E',
 };
+
+const themeOptions = [
+  {
+    id: 'current',
+    name: 'Current Theme',
+    description: 'The existing cyan pixel workstation.',
+  },
+  {
+    id: 'windows95',
+    name: 'Windows 95 Workstation',
+    description: 'Classic grey windows, beveled controls and navy accents.',
+  },
+  {
+    id: 'analog',
+    name: 'Analog Research Terminal',
+    description: 'Dark olive panels with calm phosphor-green readouts.',
+  },
+];
+
+const graphThemePalettes = {
+  current: {
+    nodeColors: statusColors,
+    nodeBorder: '#183c4b',
+    nodeLabel: '#D5E0E7',
+    labelOutline: '#080B0E',
+    labelBackground: '#080B0E',
+    edge: '#59636D',
+    confirmed: '#33CCFF',
+    inferred: '#9B72CF',
+    other: '#66747E',
+    selected: '#33CCFF',
+    font: 'VT323',
+  },
+  windows95: {
+    nodeColors: {
+      completed: '#2A663C',
+      currently_reading: '#174A86',
+      unfinished: '#94731D',
+      saved_for_later: '#70498E',
+      estimated_complete: '#2A663C',
+      estimated_unfinished: '#94731D',
+      unknown: '#777777',
+    },
+    nodeBorder: '#344967',
+    nodeLabel: '#101820',
+    labelOutline: '#C0C0C0',
+    labelBackground: '#C0C0C0',
+    edge: '#777777',
+    confirmed: '#174A86',
+    inferred: '#5D7692',
+    other: '#808080',
+    selected: '#0078D7',
+    font: 'Tahoma',
+  },
+  analog: {
+    nodeColors: {
+      completed: '#88B66D',
+      currently_reading: '#C3D978',
+      unfinished: '#C2A15D',
+      saved_for_later: '#84AE91',
+      estimated_complete: '#88B66D',
+      estimated_unfinished: '#C2A15D',
+      unknown: '#54634A',
+    },
+    nodeBorder: '#62734D',
+    nodeLabel: '#D8E8C1',
+    labelOutline: '#10150C',
+    labelBackground: '#10150C',
+    edge: '#637257',
+    confirmed: '#C3D978',
+    inferred: '#B9A85F',
+    other: '#59664F',
+    selected: '#D2E98C',
+    font: 'Consolas',
+  },
+};
+
+function readSavedTheme() {
+  try {
+    const savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
+    return themeOptions.some((option) => option.id === savedTheme) ? savedTheme : 'current';
+  } catch (error) {
+    console.warn('Unable to read the saved WikiMind theme.', error);
+    return 'current';
+  }
+}
+
+function createCytoscapeStyles(theme) {
+  const palette = graphThemePalettes[theme] || graphThemePalettes.current;
+  return [
+    {
+      selector: 'node',
+      style: {
+        shape: 'rectangle',
+        'background-color': 'data(color)',
+        'border-color': palette.nodeBorder,
+        'border-width': 2,
+        'border-opacity': 1,
+        label: 'data(label)',
+        color: palette.nodeLabel,
+        'font-family': palette.font,
+        'text-outline-color': palette.labelOutline,
+        'text-outline-width': 2,
+        'text-wrap': 'wrap',
+        'text-max-width': 96,
+        'text-valign': 'bottom',
+        'text-halign': 'center',
+        'text-margin-y': 4,
+        'font-size': 16,
+        'text-opacity': 1,
+        'text-background-color': palette.labelBackground,
+        'text-background-opacity': 0.88,
+        'text-background-padding': 2,
+        width: 'data(size)',
+        height: 'data(size)',
+      },
+    },
+    {
+      selector: 'edge',
+      style: {
+        'line-color': palette.edge,
+        'line-opacity': 0.62,
+        width: 'data(width)',
+        'target-arrow-color': palette.confirmed,
+        'target-arrow-shape': 'triangle',
+        'arrow-scale': 0.65,
+        'curve-style': 'straight',
+      },
+    },
+    {
+      selector: 'edge[relationshipType = "navigation_click"]',
+      style: {
+        'line-color': palette.confirmed,
+        'line-opacity': 0.9,
+        'target-arrow-color': palette.confirmed,
+        'line-style': 'solid',
+      },
+    },
+    {
+      selector: 'edge[relationshipType = "navigation_sequence"]',
+      style: {
+        'line-color': palette.inferred,
+        'line-opacity': 0.8,
+        'target-arrow-color': palette.inferred,
+        'line-style': 'dashed',
+      },
+    },
+    {
+      selector: 'edge[relationshipType = "navigation"]',
+      style: {
+        'line-color': palette.other,
+        'line-opacity': 0.65,
+        'line-style': 'dotted',
+      },
+    },
+    {
+      selector: 'node:selected',
+      style: {
+        'border-color': palette.selected,
+        'border-width': 3,
+        'underlay-color': palette.selected,
+        'underlay-opacity': 0.16,
+        'underlay-padding': 4,
+        'text-opacity': 1,
+        'text-background-color': palette.labelBackground,
+        'text-background-opacity': 0.98,
+        'text-background-padding': 3,
+        'text-border-color': palette.selected,
+        'text-border-width': 1,
+      },
+    },
+  ];
+}
 
 function getNodeTopics(node) {
   const values = [
@@ -373,6 +547,8 @@ function App() {
   const [selectedNode, setSelectedNode] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [theme, setTheme] = useState(readSavedTheme);
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [journeyExplorerOpen, setJourneyExplorerOpen] = useState(false);
   const [journeys, setJourneys] = useState([]);
   const [journeyLoading, setJourneyLoading] = useState(false);
@@ -387,6 +563,8 @@ function App() {
   const [failedPreviewImageKey, setFailedPreviewImageKey] = useState('');
   const cyContainer = useRef(null);
   const graphStageRef = useRef(null);
+  const themeMenuRef = useRef(null);
+  const themeRef = useRef(theme);
   const previewCardRef = useRef(null);
   const cyRef = useRef(null);
   const graphRequestRef = useRef(null);
