@@ -1216,7 +1216,7 @@ function App() {
   const inspectorCategories = selectedNode
     ? getPreviewCategories(selectedNode, selectedPreviewData)
     : [];
-  const activeTheme = themeOptions.find((option) => option.id === theme) || themeOptions[0];
+  const activeThemeLabel = theme === 'windows95' ? 'WIN95' : theme === 'analog' ? 'ANALOG' : 'CURRENT';
 
   return (
     <main className="app-shell" data-theme={theme}>
@@ -1251,7 +1251,7 @@ function App() {
             >
               <span className="theme-trigger-icon" aria-hidden="true"><i /><i /><i /><i /></span>
               <span>THEME</span>
-              <span className="theme-trigger-current">{activeTheme.name}</span>
+              <span className="theme-trigger-current">{activeThemeLabel}</span>
               <span className="theme-trigger-caret" aria-hidden="true">▾</span>
             </button>
             {themeMenuOpen && (
