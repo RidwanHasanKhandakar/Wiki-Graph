@@ -11,9 +11,9 @@
 }
 
 :root {
-  font-family: "VT323", "Lucida Console", monospace;
-  color: #d5e0e7;
-  background: #080b0e;
+  font-family: var(--font-pixel);
+  color: var(--text);
+  background: var(--background);
   color-scheme: dark;
   font-synthesis: none;
   --font-pixel: "VT323", "Lucida Console", monospace;
@@ -30,6 +30,59 @@
   --purple: #9b72cf;
   --green: #79b987;
   --yellow: #bda465;
+  --chrome-surface: #090e12;
+  --panel-surface: #0a1014;
+  --panel-raised-surface: #0b1217;
+  --control-surface: #080d10;
+  --count-surface: #0c1419;
+  --hover-surface: #0c1a21;
+  --line-faint: #1d3844;
+  --line-panel: #1c3540;
+  --line-accent: #244554;
+  --line-highlight: #3b94ad;
+  --line-soft: #2b5362;
+  --text-strong: #edf3f7;
+  --text-soft: #b6c1c7;
+  --text-secondary: #aab8bf;
+  --text-quiet: #687780;
+  --text-subdued: #9eacb4;
+  --brand-link: #648e9d;
+  --edge-neutral: #59636d;
+  --edge-other: #66747e;
+  --preview-surface: rgba(8, 11, 14, 0.98);
+  --overlay-surface: rgba(8, 11, 14, 0.985);
+  --grid-fine: rgba(51, 204, 255, 0.025);
+  --grid-coarse: rgba(51, 204, 255, 0.035);
+  --grid-frame: rgba(51, 204, 255, 0.08);
+  --bevel-inset: inset 0 0 0 2px #080b0e;
+  --status-completed-border: #42684b;
+  --status-reading-border: #28647a;
+  --status-unfinished-border: #6a5a36;
+  --status-saved-border: #594474;
+  --status-error: #ff9a8d;
+  --status-warning-border: #896f40;
+  --status-warning-text: #e1bd79;
+  --category-border: #284956;
+  --category-text: #b9d1db;
+  --connection-border: #294957;
+  --link-border: #6f5594;
+  --link-text: #c5a5ed;
+  --journey-border: #29444f;
+  --journey-background: #0a1014;
+  --journey-unscoped-border: #514263;
+  --journey-inferred-text: #c1a5e3;
+  --journey-inferred-border: #514263;
+  --journey-row-border: #203944;
+  --journey-row-hover: #0c171c;
+  --journey-card-hover: #0d171c;
+  --journey-note-background: #0b1014;
+  --journey-text-secondary: #aab8bf;
+  --journey-control-background: #080d10;
+  --journey-button-border: #347e94;
+  --journey-button-background: #091116;
+  --journey-button-hover: #0c1a21;
+  --journey-route-purple: #c1a5e3;
+  --journey-method-text: #aab8bf;
 }
 
 * {

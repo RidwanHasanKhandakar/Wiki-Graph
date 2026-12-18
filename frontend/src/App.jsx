@@ -804,6 +804,42 @@ function App() {
   }, [updateHoverPreview]);
 
   useEffect(() => {
+    themeRef.current = theme;
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch (storageError) {
+      console.warn('Unable to save the selected WikiMind theme.', storageError);
+    }
+
+    const cy = cyRef.current;
+    if (!cy) return;
+    const palette = graphThemePalettes[theme] || graphThemePalettes.current;
+    cy.style().fromJson(createCytoscapeStyles(theme)).update();
+    cy.nodes().forEach((node) => {
+      const status = node.data('readingStatus');
+      node.data('color', palette.nodeColors[status] || palette.nodeColors.unknown);
+    });
+  }, [theme]);
+
+  useEffect(() => {
+    if (!themeMenuOpen) return undefined;
+
+    const closeOnOutsidePointer = (event) => {
+      if (!themeMenuRef.current?.contains(event.target)) setThemeMenuOpen(false);
+    };
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') setThemeMenuOpen(false);
+    };
+
+    document.addEventListener('pointerdown', closeOnOutsidePointer);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsidePointer);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [themeMenuOpen]);
+
+  useEffect(() => {
     loadSessions().catch((loadError) => setError(loadError.message));
   }, []);
 
@@ -921,89 +957,7 @@ function App() {
     cyRef.current = cytoscape({
       container: cyContainer.current,
       elements: [],
-      style: [
-        {
-          selector: 'node',
-          style: {
-            shape: 'rectangle',
-            'background-color': 'data(color)',
-            'border-color': '#183c4b',
-            'border-width': 2,
-            'border-opacity': 1,
-            label: 'data(label)',
-            color: '#D5E0E7',
-            'font-family': 'VT323',
-            'text-outline-color': '#080B0E',
-            'text-outline-width': 2,
-            'text-wrap': 'wrap',
-            'text-max-width': 96,
-            'text-valign': 'bottom',
-            'text-halign': 'center',
-            'text-margin-y': 4,
-            'font-size': 16,
-            'text-opacity': 1,
-            'text-background-color': '#080B0E',
-            'text-background-opacity': 0.88,
-            'text-background-padding': 2,
-            width: 'data(size)',
-            height: 'data(size)',
-          },
-        },
-        {
-          selector: 'edge',
-          style: {
-            'line-color': '#59636D',
-            'line-opacity': 0.62,
-            width: 'data(width)',
-            'target-arrow-color': '#33CCFF',
-            'target-arrow-shape': 'triangle',
-            'arrow-scale': 0.65,
-            'curve-style': 'straight',
-          },
-        },
-        {
-          selector: 'edge[relationshipType = "navigation_click"]',
-          style: {
-            'line-color': '#33CCFF',
-            'line-opacity': 0.9,
-            'target-arrow-color': '#33CCFF',
-            'line-style': 'solid',
-          },
-        },
-        {
-          selector: 'edge[relationshipType = "navigation_sequence"]',
-          style: {
-            'line-color': '#9B72CF',
-            'line-opacity': 0.8,
-            'target-arrow-color': '#9B72CF',
-            'line-style': 'dashed',
-          },
-        },
-        {
-          selector: 'edge[relationshipType = "navigation"]',
-          style: {
-            'line-color': '#66747E',
-            'line-opacity': 0.65,
-            'line-style': 'dotted',
-          },
-        },
-        {
-          selector: 'node:selected',
-          style: {
-            'border-color': '#33CCFF',
-            'border-width': 3,
-            'underlay-color': '#33CCFF',
-            'underlay-opacity': 0.16,
-            'underlay-padding': 4,
-            'text-opacity': 1,
-            'text-background-color': '#080B0E',
-            'text-background-opacity': 0.98,
-            'text-background-padding': 3,
-            'text-border-color': '#33CCFF',
-            'text-border-width': 1,
-          },
-        },
-      ],
+      style: createCytoscapeStyles(themeRef.current),
       layout: { name: 'cose', animate: false },
       wheelSensitivity: 0.25,
       minZoom: 0.2,
@@ -1053,6 +1007,7 @@ function App() {
     if (!cyRef.current) return;
 
     const cy = cyRef.current;
+    const palette = graphThemePalettes[themeRef.current] || graphThemePalettes.current;
     const query = search.trim().toLowerCase();
     const visibleBackendIds = new Set(graph.nodes.filter((node) =>
       (!query || node.label.toLowerCase().includes(query))
@@ -1068,7 +1023,7 @@ function App() {
         ...node,
         id,
         backendId: node.id,
-        color: statusColors[node.readingStatus] || statusColors.unknown,
+        color: palette.nodeColors[node.readingStatus] || palette.nodeColors.unknown,
         size,
       };
       const existing = cy.getElementById(id);
@@ -1261,9 +1216,10 @@ function App() {
   const inspectorCategories = selectedNode
     ? getPreviewCategories(selectedNode, selectedPreviewData)
     : [];
+  const activeTheme = themeOptions.find((option) => option.id === theme) || themeOptions[0];
 
   return (
-    <main className="app-shell">
+    <main className="app-shell" data-theme={theme}>
       <header className="app-header">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">
@@ -1284,6 +1240,59 @@ function App() {
         </div>
         <div className="header-tools">
           <span className="explorer-title">KNOWLEDGE GRAPH EXPLORER</span>
+          <div className="theme-control" ref={themeMenuRef}>
+            <button
+              type="button"
+              className="theme-trigger"
+              aria-haspopup="dialog"
+              aria-expanded={themeMenuOpen}
+              aria-controls="theme-selection-panel"
+              onClick={() => setThemeMenuOpen((open) => !open)}
+            >
+              <span className="theme-trigger-icon" aria-hidden="true"><i /><i /><i /><i /></span>
+              <span>THEME</span>
+              <span className="theme-trigger-current">{activeTheme.name}</span>
+              <span className="theme-trigger-caret" aria-hidden="true">▾</span>
+            </button>
+            {themeMenuOpen && (
+              <div
+                className="theme-selection-panel"
+                id="theme-selection-panel"
+                role="dialog"
+                aria-label="Select a WikiMind theme"
+              >
+                <p className="theme-panel-heading">SELECT WORKSTATION THEME</p>
+                <div className="theme-option-list">
+                  {themeOptions.map((option) => (
+                    <button
+                      type="button"
+                      className={`theme-option${theme === option.id ? ' is-selected' : ''}`}
+                      key={option.id}
+                      aria-pressed={theme === option.id}
+                      onClick={() => {
+                        setTheme(option.id);
+                        setThemeMenuOpen(false);
+                      }}
+                    >
+                      <span className={`theme-preview theme-preview-${option.id}`} aria-hidden="true">
+                        <i className="theme-preview-title" />
+                        <i className="theme-preview-line" />
+                        <i className="theme-preview-block" />
+                        <i className="theme-preview-node" />
+                      </span>
+                      <span className="theme-option-copy">
+                        <strong>{option.name}</strong>
+                        <small>{option.description}</small>
+                      </span>
+                      <span className="theme-option-check" aria-hidden="true">
+                        {theme === option.id ? '✓' : ''}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
           <div className="export-actions" aria-label="Export reading data">
             <button type="button" onClick={() => exportFile('json')}>JSON EXPORT</button>
             <button type="button" onClick={() => exportFile('csv')}>CSV EXPORT</button>
