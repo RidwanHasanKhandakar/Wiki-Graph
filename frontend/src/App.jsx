@@ -9,7 +9,7 @@ const ARTICLE_PREVIEW_CACHE_TTL = 24 * 60 * 60 * 1000;
 const ARTICLE_PREVIEW_CACHE_LIMIT = 100;
 const PREVIEW_CARD_WIDTH = 280;
 const PREVIEW_CARD_HEIGHT = 258;
-const DEFAULT_GRAPH_ZOOM = 1;
+const DEFAULT_GRAPH_ZOOM = 1.2;
 
 const statusColors = {
   completed: '#79B987',
@@ -128,7 +128,7 @@ function createCytoscapeStyles(theme) {
         'text-valign': 'bottom',
         'text-halign': 'center',
         'text-margin-y': 4,
-        'font-size': 16,
+        'font-size': 18,
         'text-opacity': 1,
         'text-background-color': palette.labelBackground,
         'text-background-opacity': 0.88,
@@ -1018,7 +1018,7 @@ function App() {
 
     graph.nodes.forEach((node) => {
       const id = `node-${node.id}`;
-      const size = 44;
+      const size = Math.min(78, Math.max(50, 30 + Math.sqrt(node.visitCount || 1) * 8));
       const data = {
         ...node,
         id,
@@ -1085,11 +1085,8 @@ function App() {
         animate: false,
         fit: true,
         padding: 35,
-        idealEdgeLength: 100,
-        nodeRepulsion: 12000,
-        nodeOverlap: 30,
-        componentSpacing: 60,
-        gravity: 45,
+        idealEdgeLength: 95,
+        nodeRepulsion: 9000,
         nodeDimensionsIncludeLabels: true,
         randomize: true,
       });
