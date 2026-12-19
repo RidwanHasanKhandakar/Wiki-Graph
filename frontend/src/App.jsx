@@ -3,6 +3,8 @@ import cytoscape from 'cytoscape';
 
 const API_URL = 'http://127.0.0.1:8000';
 const GRAPH_POSITIONS_KEY = 'wikimind.graph.positions.v1';
+const TOPIC_GRAPH_POSITIONS_KEY = 'wikimind.graph.topic-positions.v1';
+const GRAPH_LAYOUT_MODE_KEY = 'wikimind.graph.layout-mode.v1';
 const THEME_STORAGE_KEY = 'wikimind.theme.v1';
 const ARTICLE_PREVIEW_CACHE_KEY = 'wikimind.article-previews.v1';
 const ARTICLE_CATEGORY_CACHE_KEY = 'wikimind.article-categories.v1';
@@ -14,6 +16,12 @@ const ARTICLE_CATEGORY_BATCH_SIZE = 20;
 const PREVIEW_CARD_WIDTH = 280;
 const PREVIEW_CARD_HEIGHT = 278;
 const DEFAULT_GRAPH_ZOOM = 1.2;
+const TOPIC_CLUSTER_SPACING = { x: 500, y: 390 };
+const TOPIC_NODE_SPACING = { x: 148, y: 132 };
+const GRAPH_LAYOUT_MODES = {
+  free: 'free',
+  topics: 'topic-clusters',
+};
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 
 const TOPIC_DEFINITIONS = [
@@ -184,6 +192,17 @@ function readSavedTheme() {
   }
 }
 
+function readSavedGraphLayout() {
+  try {
+    return window.localStorage.getItem(GRAPH_LAYOUT_MODE_KEY) === GRAPH_LAYOUT_MODES.topics
+      ? GRAPH_LAYOUT_MODES.topics
+      : GRAPH_LAYOUT_MODES.free;
+  } catch (error) {
+    console.warn('Unable to read the saved WikiMind graph layout.', error);
+    return GRAPH_LAYOUT_MODES.free;
+  }
+}
+
 function createCytoscapeStyles(theme, prefersReducedMotion = false) {
   const palette = graphThemePalettes[theme] || graphThemePalettes.current;
   const transitionDuration = prefersReducedMotion ? 0 : 180;
@@ -196,7 +215,8 @@ function createCytoscapeStyles(theme, prefersReducedMotion = false) {
         'border-color': 'data(topicColor)',
         'border-width': 2,
         'border-opacity': 1,
-        'transition-property': 'border-color border-width underlay-color underlay-opacity underlay-padding text-background-opacity text-background-padding',
+        opacity: 'data(topicOpacity)',
+        'transition-property': 'border-color border-width underlay-color underlay-opacity underlay-padding text-background-opacity text-background-padding opacity',
         'transition-duration': transitionDuration,
         'transition-timing-function': 'ease-out',
         label: 'data(label)',
@@ -219,8 +239,38 @@ function createCytoscapeStyles(theme, prefersReducedMotion = false) {
       },
     },
     {
+      selector: 'node.topic-cluster',
+      style: {
+        shape: 'round-rectangle',
+        width: 'data(clusterWidth)',
+        height: 'data(clusterHeight)',
+        'background-color': 'data(clusterColor)',
+        'background-opacity': 'data(clusterOpacity)',
+        'border-color': 'data(clusterColor)',
+        'border-width': 1,
+        'border-style': 'dashed',
+        'border-opacity': 'data(clusterBorderOpacity)',
+        label: 'data(label)',
+        color: palette.nodeLabel,
+        'font-family': palette.font,
+        'font-size': 18,
+        'font-weight': 'bold',
+        'text-valign': 'top',
+        'text-halign': 'center',
+        'text-margin-y': 8,
+        'text-background-color': palette.labelBackground,
+        'text-background-opacity': 0.9,
+        'text-background-padding': 3,
+        'text-outline-color': palette.labelOutline,
+        'text-outline-width': 1,
+        'z-index': -1,
+        events: 'no',
+      },
+    },
+    {
       selector: 'edge',
       style: {
+        opacity: 'data(topicOpacity)',
         'line-color': palette.edge,
         'line-opacity': 0.62,
         width: 'data(width)',
@@ -688,14 +738,18 @@ function animateGraphAdditions(nodes, edges, prefersReducedMotion) {
   const animateElements = (elements, initialDelay, step, duration) => {
     elements.forEach((element, index) => {
       element.delay(initialDelay + Math.min(index * step, 180)).animate(
-        { style: { opacity: 1 } },
-        { duration, easing: 'ease-out-cubic' },
+        { style: { opacity: element.data('topicOpacity') ?? 1 } },
+        {
+          duration,
+          easing: 'ease-out-cubic',
+          complete: () => element.removeStyle('opacity'),
+        },
       );
     });
   };
 
   if (prefersReducedMotion) {
-    [...nodes, ...edges].forEach((element) => element.style('opacity', 1));
+    [...nodes, ...edges].forEach((element) => element.removeStyle('opacity'));
     return;
   }
 
@@ -759,9 +813,15 @@ function formatDuration(seconds) {
   return hours ? `${hours}h ${minutes}m` : `${minutes}m`;
 }
 
-function readGraphPositions() {
+function graphPositionStorageKey(layoutMode) {
+  return layoutMode === GRAPH_LAYOUT_MODES.topics
+    ? TOPIC_GRAPH_POSITIONS_KEY
+    : GRAPH_POSITIONS_KEY;
+}
+
+function readGraphPositions(storageKey = GRAPH_POSITIONS_KEY) {
   try {
-    const stored = window.localStorage.getItem(GRAPH_POSITIONS_KEY);
+    const stored = window.localStorage.getItem(storageKey);
     if (!stored) return new Map();
 
     const parsed = JSON.parse(stored);
@@ -781,11 +841,11 @@ function readGraphPositions() {
   }
 }
 
-function saveGraphPositions(cy, positionsRef) {
+function saveGraphPositions(cy, positionsRef, storageKey = GRAPH_POSITIONS_KEY, forceWrite = false) {
   if (!positionsRef.current) return;
 
   let changed = false;
-  cy.nodes().forEach((node) => {
+  cy.nodes().filter((node) => node.id().startsWith('node-')).forEach((node) => {
     const position = node.position();
     const savedPosition = positionsRef.current.get(node.id());
     if (
@@ -798,14 +858,252 @@ function saveGraphPositions(cy, positionsRef) {
     }
   });
 
-  if (!changed) return;
+  if (!changed && !forceWrite) return;
 
   const serialized = Object.fromEntries(positionsRef.current);
   try {
-    window.localStorage.setItem(GRAPH_POSITIONS_KEY, JSON.stringify(serialized));
+    window.localStorage.setItem(storageKey, JSON.stringify(serialized));
   } catch (error) {
     console.warn('Unable to save WikiMind graph positions.', error);
   }
+}
+
+function getTopicClusterMetrics(nodes, topicInfoByNodeId) {
+  const groupDimensions = TOPIC_OPTIONS.map((topic) => {
+    const count = nodes.filter((node) => (
+      topicInfoByNodeId.get(String(node.id))?.primaryTopic === topic.id
+    )).length;
+    const columns = Math.max(1, Math.ceil(Math.sqrt(count)));
+    return { columns, rows: Math.ceil(count / columns) };
+  });
+  const maximumColumns = Math.max(1, ...groupDimensions.map((group) => group.columns));
+  const maximumRows = Math.max(1, ...groupDimensions.map((group) => group.rows));
+  return {
+    x: Math.max(TOPIC_CLUSTER_SPACING.x, maximumColumns * TOPIC_NODE_SPACING.x + 56),
+    y: Math.max(TOPIC_CLUSTER_SPACING.y, maximumRows * TOPIC_NODE_SPACING.y + 78),
+  };
+}
+
+function getTopicClusterCenter(topicId, spacing = TOPIC_CLUSTER_SPACING) {
+  const topicIndex = Math.max(0, TOPIC_OPTIONS.findIndex((topic) => topic.id === topicId));
+  const columns = 3;
+  const rows = Math.ceil(TOPIC_OPTIONS.length / columns);
+  return {
+    x: ((topicIndex % columns) - (columns - 1) / 2) * spacing.x,
+    y: (Math.floor(topicIndex / columns) - (rows - 1) / 2) * spacing.y,
+  };
+}
+
+function computeTopicClusterPositions(nodes, edges, topicInfoByNodeId) {
+  const adjacency = new Map(nodes.map((node) => [String(node.id), new Set()]));
+  edges.forEach((edge) => {
+    const source = String(edge.source);
+    const target = String(edge.target);
+    if (adjacency.has(source) && adjacency.has(target)) {
+      adjacency.get(source).add(target);
+      adjacency.get(target).add(source);
+    }
+  });
+
+  const positions = new Map();
+  const clusterSpacing = getTopicClusterMetrics(nodes, topicInfoByNodeId);
+  TOPIC_OPTIONS.forEach((topic) => {
+    const members = nodes.filter((node) => (
+      topicInfoByNodeId.get(String(node.id))?.primaryTopic === topic.id
+    ));
+    const remaining = new Set(members.map((node) => String(node.id)));
+    const orderedIds = [];
+
+    while (remaining.size) {
+      const start = [...remaining].sort((left, right) => left.localeCompare(right))[0];
+      const queue = [start];
+      remaining.delete(start);
+      while (queue.length) {
+        const current = queue.shift();
+        orderedIds.push(current);
+        const neighbors = [...(adjacency.get(current) || [])]
+          .filter((neighbor) => remaining.has(neighbor))
+          .sort((left, right) => left.localeCompare(right));
+        neighbors.forEach((neighbor) => {
+          remaining.delete(neighbor);
+          queue.push(neighbor);
+        });
+      }
+    }
+
+    const center = getTopicClusterCenter(topic.id, clusterSpacing);
+    const columns = Math.max(1, Math.ceil(Math.sqrt(orderedIds.length)));
+    const rows = Math.ceil(orderedIds.length / columns);
+    orderedIds.forEach((id, index) => {
+      const column = index % columns;
+      const row = Math.floor(index / columns);
+      positions.set(`node-${id}`, {
+        x: center.x + (column - (Math.min(columns, orderedIds.length) - 1) / 2) * TOPIC_NODE_SPACING.x,
+        y: center.y + 24 + (row - (rows - 1) / 2) * TOPIC_NODE_SPACING.y,
+      });
+    });
+  });
+  return positions;
+}
+
+function findAvailableTopicPosition(
+  cy,
+  article,
+  primaryTopic,
+  reservedPositions = new Map(),
+  excludedNodeIds = new Set(),
+) {
+  const articleNodes = cy.nodes().filter((node) => node.id().startsWith('node-'));
+  const topicNodes = articleNodes.filter((node) => (
+    node.data('primaryTopic') === primaryTopic && !excludedNodeIds.has(node.id())
+  ));
+  const layoutNodes = articleNodes.toArray().map((node) => ({ id: node.data('backendId') }));
+  const layoutTopicInfo = new Map(articleNodes.toArray().map((node) => [
+    String(node.data('backendId')),
+    { primaryTopic: node.data('primaryTopic') },
+  ]));
+  if (!layoutTopicInfo.has(String(article.id))) {
+    layoutNodes.push({ id: article.id });
+    layoutTopicInfo.set(String(article.id), { primaryTopic });
+  }
+  const clusterCenter = getTopicClusterCenter(
+    primaryTopic,
+    getTopicClusterMetrics(layoutNodes, layoutTopicInfo),
+  );
+  const positionedNodes = articleNodes.toArray()
+    .filter((node) => !excludedNodeIds.has(node.id()))
+    .map((node) => ({
+      position: node.position(),
+      width: Math.max(node.width(), Math.min(220, String(node.data('label') || '').length * 7)),
+      height: node.height() + 30,
+    }));
+  reservedPositions.forEach((position, id) => {
+    const node = cy.getElementById(id);
+    positionedNodes.push({
+      position,
+      width: node.length
+        ? Math.max(node.width(), Math.min(220, String(node.data('label') || '').length * 7))
+        : 100,
+      height: node.length ? node.height() + 30 : 90,
+    });
+  });
+  const origin = topicNodes.length
+    ? topicNodes.reduce((center, node) => ({
+      x: center.x + node.position('x') / topicNodes.length,
+      y: center.y + node.position('y') / topicNodes.length,
+    }), { x: 0, y: 0 })
+    : clusterCenter;
+  const backendId = String(article.id);
+  const labelWidth = Math.max(54, Math.min(220, String(article.label || '').length * 7));
+  const seed = [...backendId].reduce((value, character) => value + character.charCodeAt(0), 0);
+
+  for (let ring = 0; ring < 12; ring += 1) {
+    const radius = 110 + ring * 34;
+    for (let step = 0; step < 16; step += 1) {
+      const angle = ((seed % 16) + step) * ((Math.PI * 2) / 16);
+      const candidate = {
+        x: origin.x + Math.cos(angle) * radius,
+        y: origin.y + Math.sin(angle) * radius,
+      };
+      const overlaps = positionedNodes.some((node) => (
+        Math.abs(candidate.x - node.position.x) < (labelWidth + node.width) / 2 + 18
+        && Math.abs(candidate.y - node.position.y) < (60 + node.height) / 2 + 16
+      ));
+      if (!overlaps) return candidate;
+    }
+  }
+  return {
+    x: origin.x + 520 + (seed % 9) * 28,
+    y: origin.y + 380 + (seed % 7) * 28,
+  };
+}
+
+function updateTopicClusterRegions(cy, theme, topicFilter = '', targetPositions = null) {
+  const groups = new Map();
+  cy.nodes().filter((node) => node.id().startsWith('node-')).forEach((node) => {
+    const topicId = node.data('primaryTopic') || UNCATEGORIZED_TOPIC.id;
+    if (!groups.has(topicId)) groups.set(topicId, []);
+    groups.get(topicId).push(node);
+  });
+
+  const activeClusterIds = new Set();
+  groups.forEach((members, topicId) => {
+    const bounds = members.reduce((result, node) => {
+      const position = targetPositions?.get(node.id()) || node.position();
+      const halfWidth = Math.max(node.width(), 100) / 2;
+      const halfHeight = node.height() / 2;
+      return {
+        minX: Math.min(result.minX, position.x - halfWidth),
+        maxX: Math.max(result.maxX, position.x + halfWidth),
+        minY: Math.min(result.minY, position.y - halfHeight),
+        maxY: Math.max(result.maxY, position.y + halfHeight),
+      };
+    }, { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity });
+    const containsSelectedTopic = members.some((node) => (
+      (node.data('topicIds') || []).includes(topicFilter)
+    ));
+    const id = `topic-cluster-${topicId}`;
+    const clusterData = {
+      id,
+      topicId,
+      label: `${getTopicName(topicId)}  ·  ${members.length}`,
+      topicOpacity: 1,
+      clusterColor: getTopicColor(theme, topicId),
+      clusterWidth: bounds.maxX - bounds.minX + 64,
+      clusterHeight: bounds.maxY - bounds.minY + 92,
+      clusterOpacity: topicFilter ? (containsSelectedTopic ? 0.1 : 0.025) : 0.045,
+      clusterBorderOpacity: topicFilter ? (containsSelectedTopic ? 0.8 : 0.2) : 0.48,
+    };
+    const position = {
+      x: (bounds.minX + bounds.maxX) / 2,
+      y: (bounds.minY + bounds.maxY) / 2 + 20,
+    };
+    const existing = cy.getElementById(id);
+    if (existing.length) {
+      existing.data(clusterData);
+      existing.position(position);
+    } else {
+      cy.add({
+        data: clusterData,
+        position,
+        classes: 'topic-cluster',
+        grabbable: false,
+        selectable: false,
+      });
+    }
+    activeClusterIds.add(id);
+  });
+
+  cy.nodes('.topic-cluster').forEach((cluster) => {
+    if (!activeClusterIds.has(cluster.id())) cluster.remove();
+  });
+}
+
+function animateGraphPositions(cy, positions, prefersReducedMotion, onComplete) {
+  const targets = [...positions.entries()]
+    .map(([id, position]) => ({ node: cy.getElementById(id), position }))
+    .filter(({ node }) => node.length);
+  if (!targets.length || prefersReducedMotion) {
+    targets.forEach(({ node, position }) => node.position(position));
+    onComplete();
+    return;
+  }
+
+  let pending = targets.length;
+  targets.forEach(({ node, position }) => {
+    node.animate(
+      { position },
+      {
+        duration: 420,
+        easing: 'ease-out-cubic',
+        queue: false,
+        complete: () => {
+          pending -= 1;
+          if (pending === 0) onComplete();
+        },
+      },
+    );
+  });
 }
 
 function findAvailablePosition(cy, article, edges) {
@@ -820,7 +1118,7 @@ function findAvailablePosition(cy, article, edges) {
     .map((id) => cy.getElementById(`node-${id}`))
     .filter((node) => node.length > 0)
     .map((node) => node.position());
-  const positionedNodes = cy.nodes().toArray().map((node) => ({
+  const positionedNodes = cy.nodes().filter((node) => node.id().startsWith('node-')).toArray().map((node) => ({
     position: node.position(),
     width: Math.max(node.width(), Math.min(220, String(node.data('label') || '').length * 7)),
     height: node.height() + 30,
@@ -878,6 +1176,7 @@ function App() {
   const [sessionId, setSessionId] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [topicFilter, setTopicFilter] = useState('');
+  const [layoutMode, setLayoutMode] = useState(readSavedGraphLayout);
   const [search, setSearch] = useState('');
   const [selectedNode, setSelectedNode] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -914,6 +1213,13 @@ function App() {
   const journeyRequestRef = useRef(null);
   const graphSignatureRef = useRef('');
   const graphPositionsRef = useRef(null);
+  const graphPositionsByModeRef = useRef(null);
+  const layoutModeRef = useRef(layoutMode);
+  const layoutTransitionRef = useRef(false);
+  const layoutTransitionIdRef = useRef(0);
+  const layoutTargetPositionsRef = useRef(null);
+  const topicInfoByNodeIdRef = useRef(null);
+  const topicFilterRef = useRef(topicFilter);
   const articlePreviewCacheRef = useRef(null);
   const articleCategoryCacheRef = useRef(null);
   const pendingCategoryKeysRef = useRef(new Set());
@@ -927,6 +1233,7 @@ function App() {
   const reducedMotionRef = useRef(prefersReducedMotion);
   const initialLayoutDoneRef = useRef(false);
   const restoredViewRef = useRef(false);
+  layoutModeRef.current = layoutMode;
   if (!articlePreviewCacheRef.current) {
     articlePreviewCacheRef.current = readArticlePreviewCache();
   }
@@ -941,6 +1248,8 @@ function App() {
       classifyArticleTopics([...getNodeTopics(node), ...cachedCategories]),
     ];
   })), [graph.nodes, topicMetadataVersion]);
+  topicInfoByNodeIdRef.current = topicInfoByNodeId;
+  topicFilterRef.current = topicFilter;
   const topics = TOPIC_OPTIONS;
   const visibleArticleCount = graph.nodes.filter((node) => {
     const matchesSearch = !search.trim() || node.label.toLowerCase().includes(search.trim().toLowerCase());
@@ -1190,6 +1499,10 @@ function App() {
     const palette = graphThemePalettes[theme] || graphThemePalettes.current;
     cy.style().fromJson(createCytoscapeStyles(theme, prefersReducedMotion)).update();
     cy.nodes().forEach((node) => {
+      if (node.hasClass('topic-cluster')) {
+        node.data('clusterColor', getTopicColor(theme, node.data('topicId')));
+        return;
+      }
       const status = node.data('readingStatus');
       node.data({
         color: palette.nodeColors[status] || palette.nodeColors.unknown,
@@ -1197,6 +1510,15 @@ function App() {
       });
     });
   }, [theme, prefersReducedMotion]);
+
+  useEffect(() => {
+    layoutModeRef.current = layoutMode;
+    try {
+      window.localStorage.setItem(GRAPH_LAYOUT_MODE_KEY, layoutMode);
+    } catch (storageError) {
+      console.warn('Unable to save the selected WikiMind graph layout.', storageError);
+    }
+  }, [layoutMode]);
 
   useEffect(() => {
     if (!themeMenuOpen) return undefined;
@@ -1463,7 +1785,11 @@ function App() {
   useEffect(() => {
     if (!cyContainer.current) return undefined;
 
-    graphPositionsRef.current = readGraphPositions();
+    graphPositionsByModeRef.current = {
+      [GRAPH_LAYOUT_MODES.free]: readGraphPositions(GRAPH_POSITIONS_KEY),
+      [GRAPH_LAYOUT_MODES.topics]: readGraphPositions(TOPIC_GRAPH_POSITIONS_KEY),
+    };
+    graphPositionsRef.current = graphPositionsByModeRef.current[layoutModeRef.current];
     initialLayoutDoneRef.current = graphPositionsRef.current.size > 0;
 
     cyRef.current = cytoscape({
@@ -1476,7 +1802,7 @@ function App() {
       maxZoom: 3,
     });
 
-    cyRef.current.on('mouseover', 'node', (event) => {
+    cyRef.current.on('mouseover', 'node:not(.topic-cluster)', (event) => {
       event.target.addClass('is-hovered');
       const originalEvent = event.originalEvent;
       if (originalEvent) {
@@ -1486,12 +1812,12 @@ function App() {
       showArticlePreview(event.target.data(), event.target.renderedPosition());
     });
 
-    cyRef.current.on('mouseout', 'node', (event) => {
+    cyRef.current.on('mouseout', 'node:not(.topic-cluster)', (event) => {
       event.target.removeClass('is-hovered');
       schedulePreviewHide();
     });
 
-    cyRef.current.on('tap', 'node', (event) => {
+    cyRef.current.on('tap', 'node:not(.topic-cluster)', (event) => {
       hideArticlePreview();
       setSelectedNode(event.target.data());
     });
@@ -1500,10 +1826,36 @@ function App() {
     cyRef.current.on('zoom pan', hideArticlePreview);
 
     cyRef.current.on('dragfree', 'node', () => {
-      saveGraphPositions(cyRef.current, graphPositionsRef);
+      if (layoutTransitionRef.current) return;
+      const activeLayout = layoutModeRef.current;
+      saveGraphPositions(cyRef.current, graphPositionsRef, graphPositionStorageKey(activeLayout));
+      if (activeLayout === GRAPH_LAYOUT_MODES.topics) {
+        updateTopicClusterRegions(cyRef.current, themeRef.current, topicFilterRef.current);
+      }
     });
 
-    cyRef.current.on('dbltap', 'node', (event) => {
+    cyRef.current.on('grab', 'node:not(.topic-cluster)', (event) => {
+      if (!layoutTransitionRef.current) return;
+      const cy = cyRef.current;
+      const draggedNode = event.target;
+      const draggedPosition = draggedNode.position();
+      layoutTransitionIdRef.current += 1;
+      cy.nodes().stop();
+      cy.nodes().filter((node) => node.id().startsWith('node-')).removeStyle('opacity');
+      layoutTargetPositionsRef.current?.forEach((position, id) => {
+        const node = cy.getElementById(id);
+        if (node.length && node.id() !== draggedNode.id()) node.position(position);
+      });
+      draggedNode.position(draggedPosition);
+      layoutTransitionRef.current = false;
+      layoutTargetPositionsRef.current = null;
+      saveGraphPositions(cy, graphPositionsRef, graphPositionStorageKey(layoutModeRef.current));
+      if (layoutModeRef.current === GRAPH_LAYOUT_MODES.topics) {
+        updateTopicClusterRegions(cy, themeRef.current, topicFilterRef.current);
+      }
+    });
+
+    cyRef.current.on('dbltap', 'node:not(.topic-cluster)', (event) => {
       const url = event.target.data('url');
       if (url) window.open(url, '_blank', 'noopener,noreferrer');
     });
@@ -1526,19 +1878,20 @@ function App() {
     const palette = graphThemePalettes[themeRef.current] || graphThemePalettes.current;
     const query = search.trim().toLowerCase();
     const visibleBackendIds = new Set(graph.nodes.filter((node) =>
-      (!query || node.label.toLowerCase().includes(query))
-      && (!topicFilter || topicInfoByNodeId.get(String(node.id))?.topicIds.includes(topicFilter)),
+      !query || node.label.toLowerCase().includes(query),
     ).map((node) => String(node.id)));
     const backendNodeIds = new Set(graph.nodes.map((node) => String(node.id)));
     const backendEdgeIds = new Set(graph.edges.map((edge) => String(edge.id)));
     const addedNodes = [];
     const addedEdges = [];
+    const reclassifiedNodeIds = [];
 
     graph.nodes.forEach((node) => {
       const id = `node-${node.id}`;
       const size = Math.min(78, Math.max(50, 30 + Math.sqrt(node.visitCount || 1) * 8));
       const topicInfo = topicInfoByNodeId.get(String(node.id))
         || classifyArticleTopics(getNodeTopics(node));
+      const matchesTopic = !topicFilter || topicInfo.topicIds.includes(topicFilter);
       const data = {
         ...node,
         id,
@@ -1548,18 +1901,29 @@ function App() {
         topicIds: topicInfo.topicIds,
         primaryTopic: topicInfo.primaryTopic,
         topicColor: getTopicColor(themeRef.current, topicInfo.primaryTopic),
+        topicOpacity: matchesTopic ? 1 : 0.2,
         size,
       };
       const existing = cy.getElementById(id);
 
       if (existing.length) {
+        const previousPrimaryTopic = existing.data('primaryTopic');
         existing.data(data);
+        if (
+          layoutModeRef.current === GRAPH_LAYOUT_MODES.topics
+          && previousPrimaryTopic
+          && previousPrimaryTopic !== topicInfo.primaryTopic
+        ) {
+          reclassifiedNodeIds.push(id);
+        }
         return;
       }
 
       const savedPosition = graphPositionsRef.current.get(id);
       const position = savedPosition || (initialLayoutDoneRef.current
-        ? findAvailablePosition(cy, node, graph.edges)
+        ? layoutModeRef.current === GRAPH_LAYOUT_MODES.topics
+          ? findAvailableTopicPosition(cy, node, topicInfo.primaryTopic)
+          : findAvailablePosition(cy, node, graph.edges)
         : undefined);
       const createdNode = cy.add({
         data,
@@ -1581,6 +1945,13 @@ function App() {
         backendId: edge.id,
         source,
         target,
+        topicOpacity: !topicFilter
+          ? 1
+          : (() => {
+            const sourceMatchesTopic = (cy.getElementById(source).data('topicIds') || []).includes(topicFilter);
+            const targetMatchesTopic = (cy.getElementById(target).data('topicIds') || []).includes(topicFilter);
+            return sourceMatchesTopic && targetMatchesTopic ? 1 : sourceMatchesTopic || targetMatchesTopic ? 0.45 : 0.12;
+          })(),
         width: Math.min(1.7, 0.65 + Math.sqrt(edge.weight || 1) * 0.25),
       };
       const existing = cy.getElementById(id);
@@ -1593,7 +1964,37 @@ function App() {
       }
     });
 
+    if (reclassifiedNodeIds.length && !layoutTransitionRef.current) {
+      const excludedNodeIds = new Set(reclassifiedNodeIds);
+      const positions = new Map();
+      reclassifiedNodeIds.forEach((id) => {
+        const node = cy.getElementById(id);
+        const position = findAvailableTopicPosition(
+          cy,
+          { id: node.data('backendId'), label: node.data('label') },
+          node.data('primaryTopic'),
+          positions,
+          excludedNodeIds,
+        );
+        positions.set(id, position);
+      });
+
+      const transitionId = layoutTransitionIdRef.current + 1;
+      layoutTransitionIdRef.current = transitionId;
+      layoutTargetPositionsRef.current = positions;
+      layoutTransitionRef.current = !reducedMotionRef.current;
+      updateTopicClusterRegions(cy, themeRef.current, topicFilter, positions);
+      animateGraphPositions(cy, positions, reducedMotionRef.current, () => {
+        if (layoutTransitionIdRef.current !== transitionId) return;
+        layoutTransitionRef.current = false;
+        layoutTargetPositionsRef.current = null;
+        saveGraphPositions(cy, graphPositionsRef, graphPositionStorageKey(layoutModeRef.current), true);
+        updateTopicClusterRegions(cy, themeRef.current, topicFilterRef.current);
+      });
+    }
+
     cy.nodes().forEach((node) => {
+      if (node.hasClass('topic-cluster')) return;
       const backendId = String(node.data('backendId'));
       const visible = backendNodeIds.has(backendId) && visibleBackendIds.has(backendId);
       node.style('display', visible ? 'element' : 'none');
@@ -1611,8 +2012,34 @@ function App() {
       edge.style('display', visible ? 'element' : 'none');
     });
 
-    if (cy.nodes().length && !initialLayoutDoneRef.current) {
+    if (
+      layoutModeRef.current === GRAPH_LAYOUT_MODES.topics
+      && !layoutTransitionRef.current
+    ) {
+      updateTopicClusterRegions(cy, themeRef.current, topicFilter);
+    }
+
+    const articleNodes = cy.nodes().filter((node) => node.id().startsWith('node-'));
+    if (articleNodes.length && !initialLayoutDoneRef.current) {
       initialLayoutDoneRef.current = true;
+      if (layoutModeRef.current === GRAPH_LAYOUT_MODES.topics) {
+        const positions = computeTopicClusterPositions(graph.nodes, graph.edges, topicInfoByNodeId);
+        positions.forEach((position, id) => {
+          const node = cy.getElementById(id);
+          if (node.length) node.position(position);
+          graphPositionsRef.current.set(id, position);
+        });
+        updateTopicClusterRegions(cy, themeRef.current, topicFilter);
+        const visibleElements = cy.elements().filter((element) => element.style('display') !== 'none');
+        if (visibleElements.length) centerGraphAtDefaultZoom(cy, visibleElements);
+        restoredViewRef.current = true;
+        if (!layoutTransitionRef.current) {
+          saveGraphPositions(cy, graphPositionsRef, graphPositionStorageKey(layoutModeRef.current), true);
+        }
+        animateGraphAdditions(addedNodes, addedEdges, reducedMotionRef.current);
+        return;
+      }
+
       const layout = cy.layout({
         name: 'cose',
         animate: false,
@@ -1627,7 +2054,9 @@ function App() {
         const visibleElements = cy.elements().filter((element) => element.style('display') !== 'none');
         if (visibleElements.length) centerGraphAtDefaultZoom(cy, visibleElements);
         restoredViewRef.current = true;
-        saveGraphPositions(cy, graphPositionsRef);
+        if (!layoutTransitionRef.current) {
+          saveGraphPositions(cy, graphPositionsRef, graphPositionStorageKey(layoutModeRef.current));
+        }
         animateGraphAdditions(addedNodes, addedEdges, reducedMotionRef.current);
       });
       layout.run();
@@ -1638,12 +2067,16 @@ function App() {
         centerGraphAtDefaultZoom(cy, visibleElements);
         restoredViewRef.current = true;
       }
-      saveGraphPositions(cy, graphPositionsRef);
+      if (!layoutTransitionRef.current) {
+        saveGraphPositions(cy, graphPositionsRef, graphPositionStorageKey(layoutModeRef.current));
+      }
     } else {
-      saveGraphPositions(cy, graphPositionsRef);
+      if (!layoutTransitionRef.current) {
+        saveGraphPositions(cy, graphPositionsRef, graphPositionStorageKey(layoutModeRef.current));
+      }
     }
     animateGraphAdditions(addedNodes, addedEdges, reducedMotionRef.current);
-  }, [graph, search, topicFilter, topicInfoByNodeId]);
+  }, [graph, search, topicFilter, topicInfoByNodeId, layoutMode]);
 
   useEffect(() => {
     if (cyRef.current) updateGraphSelectionHighlight(cyRef.current, selectedNode?.backendId);
@@ -1676,7 +2109,91 @@ function App() {
     window.open(`${API_URL}/api/export/${format}`, '_blank', 'noopener,noreferrer');
   };
 
+  const changeGraphLayout = (nextMode, rearrange = false) => {
+    const cy = cyRef.current;
+    const currentMode = layoutModeRef.current;
+    if (currentMode === nextMode && !rearrange) return;
+
+    const positionStores = graphPositionsByModeRef.current;
+    if (!positionStores) {
+      setLayoutMode(nextMode);
+      return;
+    }
+    if (cy) {
+      saveGraphPositions(cy, graphPositionsRef, graphPositionStorageKey(currentMode));
+      cy.nodes('.topic-cluster').remove();
+    }
+
+    const nextPositions = positionStores[nextMode];
+    if (rearrange && nextMode === GRAPH_LAYOUT_MODES.topics) nextPositions.clear();
+    graphPositionsRef.current = nextPositions;
+    layoutModeRef.current = nextMode;
+    setLayoutMode(nextMode);
+    initialLayoutDoneRef.current = nextPositions.size > 0;
+
+    if (!cy) return;
+    const articleNodes = cy.nodes().filter((node) => node.id().startsWith('node-'));
+    if (!articleNodes.length) return;
+
+    let targetPositions;
+    if (nextMode === GRAPH_LAYOUT_MODES.topics && (rearrange || nextPositions.size === 0)) {
+      targetPositions = computeTopicClusterPositions(graph.nodes, graph.edges, topicInfoByNodeId);
+    } else {
+      targetPositions = new Map();
+      graph.nodes.forEach((article) => {
+        const id = `node-${article.id}`;
+        const storedPosition = nextPositions.get(id);
+        const topicId = topicInfoByNodeId.get(String(article.id))?.primaryTopic
+          || UNCATEGORIZED_TOPIC.id;
+        const position = storedPosition || (nextMode === GRAPH_LAYOUT_MODES.topics
+          ? findAvailableTopicPosition(cy, article, topicId)
+          : findAvailablePosition(cy, article, graph.edges));
+        targetPositions.set(id, position);
+      });
+    }
+
+    if (rearrange && nextMode === GRAPH_LAYOUT_MODES.topics) nextPositions.clear();
+    targetPositions.forEach((position, id) => nextPositions.set(id, { ...position }));
+    initialLayoutDoneRef.current = nextPositions.size > 0;
+    layoutTargetPositionsRef.current = targetPositions;
+    const transitionId = layoutTransitionIdRef.current + 1;
+    layoutTransitionIdRef.current = transitionId;
+    layoutTransitionRef.current = !prefersReducedMotion;
+    if (nextMode === GRAPH_LAYOUT_MODES.topics) {
+      updateTopicClusterRegions(cy, themeRef.current, topicFilterRef.current, targetPositions);
+    }
+
+    const finishTransition = () => {
+      if (layoutTransitionIdRef.current !== transitionId) return;
+      layoutTransitionRef.current = false;
+      layoutTargetPositionsRef.current = null;
+      saveGraphPositions(cy, graphPositionsRef, graphPositionStorageKey(nextMode), true);
+      if (nextMode === GRAPH_LAYOUT_MODES.topics) {
+        updateTopicClusterRegions(cy, themeRef.current, topicFilterRef.current);
+      }
+      const visibleNodes = cy.nodes().filter((node) => (
+        node.id().startsWith('node-') && node.style('display') !== 'none'
+      ));
+      if (visibleNodes.length) {
+        if (prefersReducedMotion) cy.center(visibleNodes);
+        else cy.animate({ center: { eles: visibleNodes }, duration: 180, easing: 'ease-out-cubic' });
+      }
+    };
+
+    animateGraphPositions(cy, targetPositions, prefersReducedMotion, finishTransition);
+  };
+
   const fitGraph = () => cyRef.current?.fit(undefined, 35);
+  const resetGraphView = () => {
+    const cy = cyRef.current;
+    if (!cy) return;
+    const visibleNodes = cy.nodes().filter((node) => (
+      node.id().startsWith('node-') && node.style('display') !== 'none'
+    ));
+    if (!visibleNodes.length) return;
+    cy.zoom(DEFAULT_GRAPH_ZOOM);
+    cy.center(visibleNodes);
+  };
   const zoomGraph = (factor) => {
     if (!cyRef.current) return;
     cyRef.current.zoom(cyRef.current.zoom() * factor);
@@ -1933,7 +2450,7 @@ function App() {
             <h2 className="section-heading">ARTICLE COUNT</h2>
             <div className="article-count">
               <strong>{visibleArticleCount}</strong>
-              <span>VISIBLE / {graph.stats.articles || 0} TOTAL</span>
+              <span>MATCHING / {graph.stats.articles || 0} TOTAL</span>
             </div>
           </section>
 
@@ -1995,6 +2512,37 @@ function App() {
             onPointerMove={handleGraphPointerMove}
             onPointerLeave={handleGraphPointerLeave}
           >
+            <div className="graph-layout-controls" aria-label="Graph layout and topic controls">
+              <label className="graph-layout-select">
+                <span>LAYOUT</span>
+                <select
+                  aria-label="Graph layout"
+                  value={layoutMode}
+                  onChange={(event) => changeGraphLayout(event.target.value)}
+                >
+                  <option value={GRAPH_LAYOUT_MODES.free}>FREE GRAPH</option>
+                  <option value={GRAPH_LAYOUT_MODES.topics}>TOPIC CLUSTERS</option>
+                </select>
+              </label>
+              <button
+                type="button"
+                onClick={() => changeGraphLayout(GRAPH_LAYOUT_MODES.topics, true)}
+                title="Arrange articles by primary topic"
+              >
+                ARRANGE BY TOPIC
+              </button>
+              <button
+                type="button"
+                className={!topicFilter ? 'is-active' : ''}
+                aria-pressed={!topicFilter}
+                onClick={() => setTopicFilter('')}
+              >
+                ALL TOPICS
+              </button>
+              <button type="button" onClick={resetGraphView} title="Reset graph zoom and centering">
+                RESET VIEW
+              </button>
+            </div>
             {loading && <div className="stage-message">Loading graph...</div>}
             {!loading && graph.nodes.length === 0 && (
               <div className="stage-message">

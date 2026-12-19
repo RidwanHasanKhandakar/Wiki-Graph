@@ -799,6 +799,62 @@ select.sidebar-control {
   background: var(--tool-surface);
 }
 
+.graph-layout-controls {
+  position: absolute;
+  z-index: 4;
+  top: 15px;
+  left: 15px;
+  display: flex;
+  max-width: calc(100% - 150px);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.graph-layout-select,
+.graph-layout-controls > button {
+  display: flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--bevel-inset);
+  background: var(--tool-surface);
+  color: var(--text-subdued);
+  padding: 4px 7px;
+  font-family: var(--font-pixel-title);
+  font-size: 8px;
+  line-height: 1.2;
+}
+
+.graph-layout-select > span {
+  color: var(--muted);
+}
+
+.graph-layout-select select {
+  min-width: 100px;
+  max-width: 145px;
+  border: 0;
+  outline-offset: 2px;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: inherit;
+  text-transform: uppercase;
+}
+
+.graph-layout-controls > button:hover,
+.graph-layout-controls > button.is-active {
+  border-color: var(--cyan);
+  color: var(--text);
+}
+
+.graph-layout-controls > button:focus-visible,
+.graph-layout-select select:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 1px;
+}
+
 .graph-tools button {
   width: 34px;
   height: 32px;
@@ -825,6 +881,27 @@ select.sidebar-control {
 
 .graph-tools button:last-child {
   border-right: 0;
+}
+
+@media (max-width: 760px) {
+  .graph-layout-controls {
+    top: 10px;
+    left: 10px;
+    max-width: calc(100% - 20px);
+    padding-right: 110px;
+  }
+
+  .graph-layout-select,
+  .graph-layout-controls > button {
+    min-height: 27px;
+    padding: 3px 5px;
+    font-size: 7px;
+  }
+
+  .graph-layout-select select {
+    min-width: 84px;
+    max-width: 115px;
+  }
 }
 
 .stage-message,
