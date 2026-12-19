@@ -277,6 +277,7 @@ a {
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   border-right: 1px solid var(--line-faint);
   background: var(--chrome-surface);
 }
@@ -394,6 +395,19 @@ select.sidebar-control {
   line-height: 1.5;
 }
 
+.topic-metadata-error {
+  color: var(--status-warning-text);
+}
+
+.topic-filter-clear {
+  width: 100%;
+  min-height: 24px;
+  margin-top: 5px;
+  padding: 3px 6px;
+  color: var(--text-subdued);
+  font-size: 14px;
+}
+
 .article-count {
   display: flex;
   align-items: baseline;
@@ -492,6 +506,56 @@ select.sidebar-control {
   color: var(--edge-other);
 }
 
+.topic-heading {
+  margin-top: 15px;
+}
+
+.topic-legend {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.topic-legend-item {
+  display: flex;
+  min-width: 0;
+  min-height: 24px;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-subdued);
+  padding: 2px 3px;
+  font-size: 14px;
+  line-height: 1.05;
+  text-align: left;
+}
+
+.topic-legend-item:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--hover-surface);
+  color: var(--text);
+}
+
+.topic-legend-item.is-active {
+  outline: 1px solid var(--cyan);
+  outline-offset: -1px;
+  color: var(--text);
+}
+
+.topic-legend-swatch {
+  width: 9px;
+  height: 9px;
+  flex: 0 0 9px;
+  border: 1px solid currentColor;
+  background: var(--topic-color);
+}
+
+.topic-legend-item > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .graph-workspace {
   display: grid;
   min-width: 0;
@@ -536,7 +600,7 @@ select.sidebar-control {
   position: absolute;
   z-index: 3;
   width: min(280px, calc(100% - 24px));
-  max-height: 258px;
+  max-height: 278px;
   overflow: hidden;
   border: 1px solid var(--border-strong);
   border-top: 2px solid var(--cyan);
@@ -651,6 +715,7 @@ select.sidebar-control {
 }
 
 .article-preview-category,
+.article-preview-topic,
 .article-preview-visits {
   display: flex;
   min-width: 0;
@@ -661,6 +726,7 @@ select.sidebar-control {
 }
 
 .article-preview-category > span,
+.article-preview-topic > span,
 .article-preview-visits > span {
   flex: 0 0 auto;
   color: var(--cyan);
@@ -682,6 +748,19 @@ select.sidebar-control {
   line-height: 1;
   text-align: right;
   text-overflow: ellipsis;
+}
+
+.article-preview-topic > strong {
+  max-width: 190px;
+  overflow: hidden;
+  color: var(--topic-color);
+  font-family: var(--font-pixel);
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .article-preview-visits {
@@ -963,6 +1042,28 @@ select.sidebar-control {
   font-size: 13px;
 }
 
+.topic-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.topic-chip {
+  max-width: 100%;
+  border: 1px solid var(--topic-color);
+  padding: 3px 5px;
+  color: var(--topic-color);
+  font-family: var(--font-reading);
+  font-size: 10px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.topic-chip.is-primary {
+  box-shadow: inset 0 0 0 1px var(--topic-color);
+}
+
 .inspector-category-block > p,
 .inspector-empty-section {
   margin: 6px 0 0;
@@ -988,6 +1089,13 @@ select.sidebar-control {
   font-size: 10px;
   line-height: 1.35;
   overflow-wrap: anywhere;
+}
+
+.inspector-category-more {
+  margin: 6px 0 0;
+  color: var(--text-quiet);
+  font-family: var(--font-pixel);
+  font-size: 13px;
 }
 
 .status-actions {
@@ -1815,12 +1923,21 @@ select.sidebar-control {
     margin-top: 0;
   }
 
-  .legend-section .legend-list:first-of-type {
+  .topic-heading,
+  .topic-legend {
+    grid-column: 1 / -1;
+  }
+
+  .topic-heading {
+    margin-top: 12px;
+  }
+
+  .legend-section .status-legend-list {
     grid-column: 1;
     grid-row: 3;
   }
 
-  .legend-section .legend-list:last-child {
+  .legend-section .relationship-legend-list {
     grid-column: 2;
     grid-row: 3;
   }
@@ -2146,6 +2263,7 @@ select.sidebar-control {
 .app-shell[data-theme="windows95"] .article-preview-status,
 .app-shell[data-theme="windows95"] .article-preview-image,
 .app-shell[data-theme="windows95"] .article-preview-category > span,
+.app-shell[data-theme="windows95"] .article-preview-topic > span,
 .app-shell[data-theme="windows95"] .article-preview-visits > span,
 .app-shell[data-theme="windows95"] .article-preview-message {
   font-size: 9px;
@@ -2194,6 +2312,7 @@ select.sidebar-control {
 .app-shell[data-theme="analog"] .article-preview-status,
 .app-shell[data-theme="analog"] .article-preview-image,
 .app-shell[data-theme="analog"] .article-preview-category > span,
+.app-shell[data-theme="analog"] .article-preview-topic > span,
 .app-shell[data-theme="analog"] .article-preview-visits > span,
 .app-shell[data-theme="analog"] .article-preview-message {
   font-size: 9px;

@@ -5,11 +5,52 @@ const API_URL = 'http://127.0.0.1:8000';
 const GRAPH_POSITIONS_KEY = 'wikimind.graph.positions.v1';
 const THEME_STORAGE_KEY = 'wikimind.theme.v1';
 const ARTICLE_PREVIEW_CACHE_KEY = 'wikimind.article-previews.v1';
+const ARTICLE_CATEGORY_CACHE_KEY = 'wikimind.article-categories.v1';
 const ARTICLE_PREVIEW_CACHE_TTL = 24 * 60 * 60 * 1000;
 const ARTICLE_PREVIEW_CACHE_LIMIT = 100;
+const ARTICLE_CATEGORY_CACHE_TTL = 7 * 24 * 60 * 60 * 1000;
+const ARTICLE_CATEGORY_CACHE_LIMIT = 500;
+const ARTICLE_CATEGORY_BATCH_SIZE = 20;
 const PREVIEW_CARD_WIDTH = 280;
-const PREVIEW_CARD_HEIGHT = 258;
+const PREVIEW_CARD_HEIGHT = 278;
 const DEFAULT_GRAPH_ZOOM = 1.2;
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+
+const TOPIC_DEFINITIONS = [
+  {
+    id: 'history-military',
+    name: 'History & Military',
+    pattern: /\b(history|historical|war|wars|battle|military|dynast\w*|empire|kingdom|revolution|ancient|medieval|archaeolog\w*|civilizations?|civilisations?)\b/i,
+  },
+  {
+    id: 'philosophy-politics',
+    name: 'Philosophy & Politics',
+    pattern: /\b(philosoph\w*|politic\w*|government\w*|ideolog\w*|ethic\w*|law|constitution\w*|president\w*|democra\w*|monarch\w*|socialis\w*|liberalis\w*|conservatis\w*)\b/i,
+  },
+  {
+    id: 'science-technology',
+    name: 'Science & Technology',
+    pattern: /\b(scient\w*|technolog\w*|engineer\w*|comput\w*|mathemat\w*|physic\w*|chemistr\w*|biolog\w*|astronom\w*|medic\w*|invention\w*|spacecraft|software|program\w*|algorithm\w*)\b/i,
+  },
+  {
+    id: 'geography-civilizations',
+    name: 'Geography & Civilizations',
+    pattern: /\b(geograph\w*|countr(?:y|ies)|cit(?:y|ies)|regions?|continents?|islands?|rivers?|mountains?|locations?|civilizations?|civilisations?|people from|archaeological sites?)\b/i,
+  },
+  {
+    id: 'arts-literature',
+    name: 'Arts & Literature',
+    pattern: /\b(literature|writers?|authors?|poets?|novels?|arts?|artists?|music\w*|films?|cinema|theatres?|theaters?|paint\w*|sculptures?|albums?|songs?|operas?|architecture\w*|books?|poetry)\b/i,
+  },
+  {
+    id: 'religion-mythology',
+    name: 'Religion & Mythology',
+    pattern: /\b(religio\w*|mytholog\w*|myths?|gods?|goddesses|deit\w*|churches?|catholic\w*|islam\w*|christian\w*|buddh\w*|hindu\w*|judaism|scriptures?|folklore|saints?|prophets?)\b/i,
+  },
+];
+const UNCATEGORIZED_TOPIC = { id: 'uncategorized', name: 'Uncategorized' };
+const TOPIC_OPTIONS = [...TOPIC_DEFINITIONS, UNCATEGORIZED_TOPIC];
+const WIKIPEDIA_MAINTENANCE_CATEGORY = /^(main topic articles|articles with short description|short description is different from wikidata|all articles|wikipedia articles|cs1|webarchive|pages with|use (dmy|mdy) dates|articles containing|articles lacking|articles needing|pages using|stub articles|good articles|featured articles)/i;
 
 const statusColors = {
   completed: '#79B987',
@@ -51,6 +92,18 @@ const graphThemePalettes = {
     inferred: '#9B72CF',
     other: '#66747E',
     selected: '#33CCFF',
+    hovered: '#B9EFFF',
+    neighbor: '#8FC5D8',
+    connectedEdge: '#33CCFF',
+    topicColors: {
+      'history-military': '#D99F3F',
+      'philosophy-politics': '#A77BD1',
+      'science-technology': '#33CCFF',
+      'geography-civilizations': '#79B987',
+      'arts-literature': '#D77F96',
+      'religion-mythology': '#C9B55D',
+      uncategorized: '#52616A',
+    },
     font: 'VT323',
   },
   windows95: {
@@ -72,6 +125,18 @@ const graphThemePalettes = {
     inferred: '#5D7692',
     other: '#808080',
     selected: '#0078D7',
+    hovered: '#0078D7',
+    neighbor: '#405E82',
+    connectedEdge: '#174A86',
+    topicColors: {
+      'history-military': '#8B5A20',
+      'philosophy-politics': '#694A88',
+      'science-technology': '#17638A',
+      'geography-civilizations': '#34734B',
+      'arts-literature': '#9A4F5C',
+      'religion-mythology': '#786A20',
+      uncategorized: '#777777',
+    },
     font: 'Tahoma',
   },
   analog: {
@@ -93,6 +158,18 @@ const graphThemePalettes = {
     inferred: '#B9A85F',
     other: '#59664F',
     selected: '#D2E98C',
+    hovered: '#D2E98C',
+    neighbor: '#A8C277',
+    connectedEdge: '#B8D978',
+    topicColors: {
+      'history-military': '#C49A50',
+      'philosophy-politics': '#B5A36B',
+      'science-technology': '#9ACB78',
+      'geography-civilizations': '#7DBB82',
+      'arts-literature': '#C78674',
+      'religion-mythology': '#C5BB68',
+      uncategorized: '#62734D',
+    },
     font: 'Consolas',
   },
 };
@@ -107,17 +184,21 @@ function readSavedTheme() {
   }
 }
 
-function createCytoscapeStyles(theme) {
+function createCytoscapeStyles(theme, prefersReducedMotion = false) {
   const palette = graphThemePalettes[theme] || graphThemePalettes.current;
+  const transitionDuration = prefersReducedMotion ? 0 : 180;
   return [
     {
       selector: 'node',
       style: {
         shape: 'rectangle',
         'background-color': 'data(color)',
-        'border-color': palette.nodeBorder,
+        'border-color': 'data(topicColor)',
         'border-width': 2,
         'border-opacity': 1,
+        'transition-property': 'border-color border-width underlay-color underlay-opacity underlay-padding text-background-opacity text-background-padding',
+        'transition-duration': transitionDuration,
+        'transition-timing-function': 'ease-out',
         label: 'data(label)',
         color: palette.nodeLabel,
         'font-family': palette.font,
@@ -143,6 +224,9 @@ function createCytoscapeStyles(theme) {
         'line-color': palette.edge,
         'line-opacity': 0.62,
         width: 'data(width)',
+        'transition-property': 'line-color line-opacity width',
+        'transition-duration': transitionDuration,
+        'transition-timing-function': 'ease-out',
         'target-arrow-color': palette.confirmed,
         'target-arrow-shape': 'triangle',
         'arrow-scale': 0.65,
@@ -176,6 +260,34 @@ function createCytoscapeStyles(theme) {
       },
     },
     {
+      selector: 'node.is-neighbor',
+      style: {
+        'border-color': palette.neighbor,
+        'border-width': 3,
+        'underlay-color': palette.neighbor,
+        'underlay-opacity': 0.05,
+        'underlay-padding': 2,
+      },
+    },
+    {
+      selector: 'edge.is-connected',
+      style: {
+        'line-color': palette.connectedEdge,
+        'line-opacity': 0.98,
+        width: 2,
+      },
+    },
+    {
+      selector: 'node.is-hovered',
+      style: {
+        'border-color': palette.hovered,
+        'border-width': 3,
+        'underlay-color': palette.hovered,
+        'underlay-opacity': 0.08,
+        'underlay-padding': 3,
+      },
+    },
+    {
       selector: 'node:selected',
       style: {
         'border-color': palette.selected,
@@ -189,6 +301,18 @@ function createCytoscapeStyles(theme) {
         'text-background-padding': 3,
         'text-border-color': palette.selected,
         'text-border-width': 1,
+      },
+    },
+    {
+      selector: 'node.is-focused',
+      style: {
+        'border-color': palette.selected,
+        'border-width': 4,
+        'underlay-color': palette.selected,
+        'underlay-opacity': 0.12,
+        'underlay-padding': 4,
+        'text-background-opacity': 0.98,
+        'text-background-padding': 3,
       },
     },
   ];
@@ -206,6 +330,88 @@ function getNodeTopics(node) {
   return [...new Set(values
     .filter((value) => typeof value === 'string' && value.trim())
     .map((value) => value.trim()))];
+}
+
+function normalizeCategoryTitles(categories) {
+  return [...new Set((Array.isArray(categories) ? categories : [])
+    .filter((category) => typeof category === 'string' && category.trim())
+    .map((category) => category.trim().replace(/^Category:/i, '').trim())
+    .filter((category) => category && !WIKIPEDIA_MAINTENANCE_CATEGORY.test(category)))];
+}
+
+function classifyArticleTopics(categories) {
+  const normalizedCategories = normalizeCategoryTitles(categories);
+  const topicIds = TOPIC_DEFINITIONS
+    .filter((topic) => normalizedCategories.some((category) => topic.pattern.test(category)))
+    .map((topic) => topic.id);
+
+  return {
+    categories: normalizedCategories,
+    topicIds: topicIds.length ? topicIds : [UNCATEGORIZED_TOPIC.id],
+    primaryTopic: topicIds[0] || UNCATEGORIZED_TOPIC.id,
+  };
+}
+
+function getTopicColor(theme, topicId) {
+  const palette = graphThemePalettes[theme] || graphThemePalettes.current;
+  if (palette.topicColors[topicId]) return palette.topicColors[topicId];
+  if (!topicId) return palette.topicColors[UNCATEGORIZED_TOPIC.id];
+
+  const topicColorPool = Object.entries(palette.topicColors)
+    .filter(([id]) => id !== UNCATEGORIZED_TOPIC.id)
+    .map(([, color]) => color);
+  const stableIndex = [...String(topicId)].reduce(
+    (hash, character) => (hash * 31 + character.charCodeAt(0)) >>> 0,
+    0,
+  );
+  return topicColorPool[stableIndex % topicColorPool.length]
+    || palette.topicColors[UNCATEGORIZED_TOPIC.id];
+}
+
+function getTopicName(topicId) {
+  return TOPIC_OPTIONS.find((topic) => topic.id === topicId)?.name || UNCATEGORIZED_TOPIC.name;
+}
+
+function normalizeWikipediaTitle(title) {
+  return String(title || '').replaceAll('_', ' ').normalize('NFC').trim().toLocaleLowerCase();
+}
+
+function readArticleCategoryCache() {
+  try {
+    const stored = window.localStorage.getItem(ARTICLE_CATEGORY_CACHE_KEY);
+    if (!stored) return new Map();
+
+    const parsed = JSON.parse(stored);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Saved article categories are not a valid object.');
+    }
+
+    return new Map(Object.entries(parsed).filter(([, entry]) => (
+      Number.isFinite(entry?.fetchedAt) && Array.isArray(entry.categories)
+    )));
+  } catch (error) {
+    console.warn('Unable to read saved Wikipedia article categories.', error);
+    return new Map();
+  }
+}
+
+function saveArticleCategoryCache(cache) {
+  const entries = [...cache.entries()].sort(([, a], [, b]) => a.fetchedAt - b.fetchedAt);
+  while (entries.length > ARTICLE_CATEGORY_CACHE_LIMIT) {
+    const [oldestKey] = entries.shift();
+    cache.delete(oldestKey);
+  }
+
+  try {
+    window.localStorage.setItem(ARTICLE_CATEGORY_CACHE_KEY, JSON.stringify(Object.fromEntries(cache)));
+  } catch (error) {
+    console.warn('Unable to save Wikipedia article categories.', error);
+  }
+}
+
+function isArticleCategoryCacheFresh(entry) {
+  const ttl = entry?.source === 'preview' ? ARTICLE_PREVIEW_CACHE_TTL : ARTICLE_CATEGORY_CACHE_TTL;
+  return Boolean(entry && Date.now() - entry.fetchedAt < ttl);
 }
 
 function readArticlePreviewCache() {
@@ -241,7 +447,7 @@ function saveArticlePreviewCache(cache) {
   }
 }
 
-function getWikipediaArticleRequest(article) {
+function getWikipediaArticleRequest(article, includeCategories = true) {
   const articleTitle = String(article.label || 'Wikipedia article').trim();
   let host = 'en.wikipedia.org';
   let title = articleTitle;
@@ -264,23 +470,26 @@ function getWikipediaArticleRequest(article) {
 
   const cacheKey = `${host}/${title.normalize('NFC').toLocaleLowerCase()}`;
   const apiUrl = new URL(`https://${host}/w/api.php`);
-  Object.entries({
+  const parameters = {
     action: 'query',
     format: 'json',
     formatversion: '2',
     origin: '*',
     redirects: '1',
-    prop: 'pageimages|extracts|categories',
+    prop: includeCategories ? 'pageimages|extracts|categories' : 'pageimages|extracts',
     piprop: 'thumbnail',
     pithumbsize: '320',
     exintro: '1',
     explaintext: '1',
-    cllimit: '5',
-    clshow: '!hidden',
     titles: title,
-  }).forEach(([key, value]) => apiUrl.searchParams.set(key, value));
+  };
+  if (includeCategories) {
+    parameters.cllimit = 'max';
+    parameters.clshow = '!hidden';
+  }
+  Object.entries(parameters).forEach(([key, value]) => apiUrl.searchParams.set(key, value));
 
-  return { cacheKey, url: apiUrl.toString(), title };
+  return { cacheKey, url: apiUrl.toString(), title, host };
 }
 
 async function fetchWikipediaArticlePreview(request, signal) {
@@ -303,16 +512,15 @@ async function fetchWikipediaArticlePreview(request, signal) {
     pageId: Number.isInteger(page.pageid) ? page.pageid : null,
     thumbnailUrl: page.thumbnail?.source || null,
     extract: page.extract || '',
-    categories: (page.categories || []).map((category) => category.title),
+    categories: normalizeCategoryTitles((page.categories || []).map((category) => category.title)),
   };
 }
 
 function getPreviewCategories(article, preview) {
-  const maintenanceCategory = /^(main topic articles|articles with short description|short description is different from wikidata|all articles|wikipedia articles|cs1|webarchive|pages with|use (dmy|mdy) dates)/i;
-  return [...new Set([
+  return normalizeCategoryTitles([
     ...getNodeTopics(article),
-    ...(preview?.categories || []).map((category) => category.replace(/^Category:/i, '')),
-  ].filter((category) => !maintenanceCategory.test(category)))];
+    ...(preview?.categories || []),
+  ]);
 }
 
 function getPreviewCategory(article, preview) {
@@ -379,6 +587,132 @@ function getPreviewPosition(position, stageWidth, stageHeight) {
     x: Math.max(inset, Math.min(left, stageWidth - PREVIEW_CARD_WIDTH - inset)),
     y: Math.max(inset, Math.min(top, stageHeight - PREVIEW_CARD_HEIGHT - inset)),
   };
+}
+
+function mergePreviewCategoriesIntoCache(previewCache, categoryCache) {
+  let changed = false;
+  previewCache.forEach((entry, cacheKey) => {
+    const cachedCategoryEntry = categoryCache.get(cacheKey);
+    if (
+      !Array.isArray(entry.data?.categories)
+      || (cachedCategoryEntry && cachedCategoryEntry.fetchedAt >= entry.fetchedAt)
+    ) return;
+    categoryCache.set(cacheKey, {
+      fetchedAt: entry.fetchedAt,
+      source: 'preview',
+      categories: normalizeCategoryTitles(entry.data.categories),
+    });
+    changed = true;
+  });
+  return changed;
+}
+
+function mergePreviewResponseCategories(data, request, categoryCache) {
+  const cachedEntry = categoryCache.get(request.cacheKey);
+  if (isArticleCategoryCacheFresh(cachedEntry)) {
+    return { data: { ...data, categories: cachedEntry.categories }, updated: false };
+  }
+
+  const categories = normalizeCategoryTitles(data.categories);
+  categoryCache.set(request.cacheKey, {
+    fetchedAt: Date.now(),
+    source: 'preview',
+    categories,
+  });
+  saveArticleCategoryCache(categoryCache);
+  return { data: { ...data, categories }, updated: true };
+}
+
+function getWikipediaCategoryBatchUrl(host, entries) {
+  const apiUrl = new URL(`https://${host}/w/api.php`);
+  Object.entries({
+    action: 'query',
+    format: 'json',
+    formatversion: '2',
+    origin: '*',
+    redirects: '1',
+    prop: 'categories',
+    cllimit: 'max',
+    clshow: '!hidden',
+    titles: entries.map((entry) => entry.title).join('|'),
+  }).forEach(([key, value]) => apiUrl.searchParams.set(key, value));
+  return apiUrl.toString();
+}
+
+async function fetchWikipediaCategoryBatch(host, entries, signal) {
+  const titleMappings = new Map();
+  const categoriesByTitle = new Map();
+  let continuation = null;
+  do {
+    const apiUrl = new URL(getWikipediaCategoryBatchUrl(host, entries));
+    Object.entries(continuation || {}).forEach(([key, value]) => apiUrl.searchParams.set(key, value));
+    const response = await fetch(apiUrl.toString(), { signal });
+    if (!response.ok) throw new Error(`Wikipedia category API returned HTTP ${response.status}.`);
+
+    const payload = await response.json();
+    if (payload.error) {
+      throw new Error(payload.error.info || 'Wikipedia category API returned an error.');
+    }
+
+    [...(payload.query?.normalized || []), ...(payload.query?.redirects || [])]
+      .forEach((mapping) => {
+        titleMappings.set(normalizeWikipediaTitle(mapping.from), normalizeWikipediaTitle(mapping.to));
+      });
+    (payload.query?.pages || []).forEach((page) => {
+      const pageTitle = normalizeWikipediaTitle(page.title);
+      if (!categoriesByTitle.has(pageTitle)) categoriesByTitle.set(pageTitle, new Set());
+      (page.categories || []).forEach((category) => categoriesByTitle.get(pageTitle).add(category.title));
+    });
+    continuation = payload.continue || null;
+  } while (continuation);
+
+  const resolveTitle = (title) => {
+    let normalized = normalizeWikipediaTitle(title);
+    const visited = new Set();
+    while (titleMappings.has(normalized) && !visited.has(normalized)) {
+      visited.add(normalized);
+      normalized = titleMappings.get(normalized);
+    }
+    return normalized;
+  };
+
+  return entries.map((entry) => {
+    return {
+      cacheKey: entry.cacheKey,
+      categories: normalizeCategoryTitles([...(categoriesByTitle.get(resolveTitle(entry.title)) || [])]),
+    };
+  });
+}
+
+function animateGraphAdditions(nodes, edges, prefersReducedMotion) {
+  const animateElements = (elements, initialDelay, step, duration) => {
+    elements.forEach((element, index) => {
+      element.delay(initialDelay + Math.min(index * step, 180)).animate(
+        { style: { opacity: 1 } },
+        { duration, easing: 'ease-out-cubic' },
+      );
+    });
+  };
+
+  if (prefersReducedMotion) {
+    [...nodes, ...edges].forEach((element) => element.style('opacity', 1));
+    return;
+  }
+
+  animateElements(nodes, 0, 16, 220);
+  animateElements(edges, 55, 12, 240);
+}
+
+function updateGraphSelectionHighlight(cy, backendId) {
+  cy.nodes().removeClass('is-focused is-neighbor');
+  cy.edges().removeClass('is-connected');
+  if (backendId == null) return;
+
+  const selectedNode = cy.getElementById(`node-${backendId}`);
+  if (!selectedNode.length) return;
+  selectedNode.addClass('is-focused');
+  selectedNode.neighborhood('node').addClass('is-neighbor');
+  selectedNode.connectedEdges().addClass('is-connected');
 }
 
 function ArticleThumbnail({ article }) {
@@ -533,6 +867,7 @@ function findAvailablePosition(cy, article, edges) {
 }
 
 function centerGraphAtDefaultZoom(cy, elements) {
+  cy.resize();
   cy.zoom(DEFAULT_GRAPH_ZOOM);
   cy.center(elements);
 }
@@ -547,6 +882,14 @@ function App() {
   const [selectedNode, setSelectedNode] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [categoryMetadataLoading, setCategoryMetadataLoading] = useState(false);
+  const [categoryMetadataError, setCategoryMetadataError] = useState('');
+  const [topicMetadataVersion, setTopicMetadataVersion] = useState(0);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(() => (
+    typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia(REDUCED_MOTION_QUERY).matches
+  ));
   const [theme, setTheme] = useState(readSavedTheme);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [journeyExplorerOpen, setJourneyExplorerOpen] = useState(false);
@@ -572,22 +915,37 @@ function App() {
   const graphSignatureRef = useRef('');
   const graphPositionsRef = useRef(null);
   const articlePreviewCacheRef = useRef(null);
+  const articleCategoryCacheRef = useRef(null);
+  const pendingCategoryKeysRef = useRef(new Set());
+  const categoryRetryAfterRef = useRef(new Map());
+  const categoryControllersRef = useRef(new Set());
+  const appMountedRef = useRef(false);
   const hoverPreviewRef = useRef(null);
   const previewRequestRef = useRef(null);
   const previewHideTimerRef = useRef(null);
   const previewPointerRef = useRef(null);
+  const reducedMotionRef = useRef(prefersReducedMotion);
   const initialLayoutDoneRef = useRef(false);
   const restoredViewRef = useRef(false);
   if (!articlePreviewCacheRef.current) {
     articlePreviewCacheRef.current = readArticlePreviewCache();
   }
-  const topics = useMemo(
-    () => [...new Set(graph.nodes.flatMap(getNodeTopics))].sort((a, b) => a.localeCompare(b)),
-    [graph.nodes],
-  );
+  if (!articleCategoryCacheRef.current) {
+    articleCategoryCacheRef.current = readArticleCategoryCache();
+  }
+  const topicInfoByNodeId = useMemo(() => new Map(graph.nodes.map((node) => {
+    const request = getWikipediaArticleRequest(node);
+    const cachedCategories = articleCategoryCacheRef.current.get(request.cacheKey)?.categories || [];
+    return [
+      String(node.id),
+      classifyArticleTopics([...getNodeTopics(node), ...cachedCategories]),
+    ];
+  })), [graph.nodes, topicMetadataVersion]);
+  const topics = TOPIC_OPTIONS;
   const visibleArticleCount = graph.nodes.filter((node) => {
     const matchesSearch = !search.trim() || node.label.toLowerCase().includes(search.trim().toLowerCase());
-    const matchesTopic = !topicFilter || getNodeTopics(node).includes(topicFilter);
+    const matchesTopic = !topicFilter
+      || topicInfoByNodeId.get(String(node.id))?.topicIds.includes(topicFilter);
     return matchesSearch && matchesTopic;
   }).length;
   const selectedConnections = useMemo(() => {
@@ -746,9 +1104,17 @@ function App() {
     }
 
     const request = getWikipediaArticleRequest(article);
+    const categoryEntry = articleCategoryCacheRef.current.get(request.cacheKey);
+    const previewRequest = isArticleCategoryCacheFresh(categoryEntry)
+      ? getWikipediaArticleRequest(article, false)
+      : request;
     const cachedEntry = articlePreviewCacheRef.current.get(request.cacheKey);
     const cacheIsFresh = isArticlePreviewCacheFresh(cachedEntry);
     if (cachedEntry && !cacheIsFresh) articlePreviewCacheRef.current.delete(request.cacheKey);
+    const cachedPreview = cacheIsFresh
+      ? mergePreviewResponseCategories(cachedEntry.data, request, articleCategoryCacheRef.current)
+      : null;
+    if (cachedPreview?.updated) setTopicMetadataVersion((version) => version + 1);
 
     const pendingRequest = previewRequestRef.current;
     if (pendingRequest && pendingRequest.cacheKey !== request.cacheKey) {
@@ -760,7 +1126,7 @@ function App() {
     const nextPreview = {
       key: request.cacheKey,
       article,
-      data: cacheIsFresh ? cachedEntry.data : null,
+      data: cachedPreview?.data || null,
       error: '',
       loading: !cacheIsFresh,
       position: getPreviewPosition(renderedPosition, stage.clientWidth, stage.clientHeight),
@@ -775,7 +1141,14 @@ function App() {
 
     (async () => {
       try {
-        const data = await fetchWikipediaArticlePreview(request, controller.signal);
+        const previewData = await fetchWikipediaArticlePreview(previewRequest, controller.signal);
+        const categoryResult = mergePreviewResponseCategories(
+          previewData,
+          request,
+          articleCategoryCacheRef.current,
+        );
+        if (categoryResult.updated) setTopicMetadataVersion((version) => version + 1);
+        const data = categoryResult.data;
         const entry = { fetchedAt: Date.now(), data };
         articlePreviewCacheRef.current.set(request.cacheKey, entry);
         saveArticlePreviewCache(articlePreviewCacheRef.current);
@@ -805,6 +1178,7 @@ function App() {
 
   useEffect(() => {
     themeRef.current = theme;
+    reducedMotionRef.current = prefersReducedMotion;
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, theme);
     } catch (storageError) {
@@ -814,12 +1188,15 @@ function App() {
     const cy = cyRef.current;
     if (!cy) return;
     const palette = graphThemePalettes[theme] || graphThemePalettes.current;
-    cy.style().fromJson(createCytoscapeStyles(theme)).update();
+    cy.style().fromJson(createCytoscapeStyles(theme, prefersReducedMotion)).update();
     cy.nodes().forEach((node) => {
       const status = node.data('readingStatus');
-      node.data('color', palette.nodeColors[status] || palette.nodeColors.unknown);
+      node.data({
+        color: palette.nodeColors[status] || palette.nodeColors.unknown,
+        topicColor: getTopicColor(theme, node.data('primaryTopic')),
+      });
     });
-  }, [theme]);
+  }, [theme, prefersReducedMotion]);
 
   useEffect(() => {
     if (!themeMenuOpen) return undefined;
@@ -848,6 +1225,13 @@ function App() {
   }, [sessionId, statusFilter]);
 
   useEffect(() => {
+    if (mergePreviewCategoriesIntoCache(articlePreviewCacheRef.current, articleCategoryCacheRef.current)) {
+      saveArticleCategoryCache(articleCategoryCacheRef.current);
+      setTopicMetadataVersion((version) => version + 1);
+    }
+  }, []);
+
+  useEffect(() => {
     const intervalId = window.setInterval(() => {
       loadGraph({ showLoading: false, clearSelection: false });
     }, 3000);
@@ -858,6 +1242,117 @@ function App() {
       graphRequestRef.current = null;
     };
   }, [loadGraph]);
+
+  useEffect(() => {
+    appMountedRef.current = true;
+    const motionPreference = typeof window.matchMedia === 'function'
+      ? window.matchMedia(REDUCED_MOTION_QUERY)
+      : null;
+    const updateMotionPreference = () => {
+      if (!motionPreference) return;
+      reducedMotionRef.current = motionPreference.matches;
+      setPrefersReducedMotion(motionPreference.matches);
+    };
+    if (motionPreference) {
+      updateMotionPreference();
+      if (motionPreference.addEventListener) {
+        motionPreference.addEventListener('change', updateMotionPreference);
+      } else {
+        motionPreference.addListener(updateMotionPreference);
+      }
+    }
+
+    return () => {
+      appMountedRef.current = false;
+      if (motionPreference) {
+        if (motionPreference.removeEventListener) {
+          motionPreference.removeEventListener('change', updateMotionPreference);
+        } else {
+          motionPreference.removeListener(updateMotionPreference);
+        }
+      }
+      categoryControllersRef.current.forEach((controller) => controller.abort());
+      categoryControllersRef.current.clear();
+      pendingCategoryKeysRef.current.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    reducedMotionRef.current = prefersReducedMotion;
+    if (!prefersReducedMotion || !cyRef.current) return;
+    cyRef.current.nodes().stop(true, true).style('opacity', 1);
+    cyRef.current.edges().stop(true, true).style('opacity', 1);
+  }, [prefersReducedMotion]);
+
+  useEffect(() => {
+    const groupsByHost = new Map();
+    const categoryCache = articleCategoryCacheRef.current;
+    graph.nodes.forEach((node) => {
+      const request = getWikipediaArticleRequest(node, false);
+      const cachedEntry = categoryCache.get(request.cacheKey);
+      const retryAfter = categoryRetryAfterRef.current.get(request.cacheKey) || 0;
+      if (
+        isArticleCategoryCacheFresh(cachedEntry)
+        || pendingCategoryKeysRef.current.has(request.cacheKey)
+        || retryAfter > Date.now()
+      ) return;
+
+      pendingCategoryKeysRef.current.add(request.cacheKey);
+      if (!groupsByHost.has(request.host)) groupsByHost.set(request.host, new Map());
+      groupsByHost.get(request.host).set(request.cacheKey, {
+        cacheKey: request.cacheKey,
+        title: request.title,
+      });
+    });
+
+    const batches = [...groupsByHost.entries()].flatMap(([host, entriesByKey]) => {
+      const entries = [...entriesByKey.values()];
+      const hostBatches = [];
+      for (let index = 0; index < entries.length; index += ARTICLE_CATEGORY_BATCH_SIZE) {
+        hostBatches.push({ host, entries: entries.slice(index, index + ARTICLE_CATEGORY_BATCH_SIZE) });
+      }
+      return hostBatches;
+    });
+    if (!batches.length) return;
+
+    setCategoryMetadataLoading(true);
+    setCategoryMetadataError('');
+    void Promise.all(batches.map(async ({ host, entries }) => {
+      const controller = new AbortController();
+      categoryControllersRef.current.add(controller);
+      try {
+        const results = await fetchWikipediaCategoryBatch(host, entries, controller.signal);
+        const fetchedAt = Date.now();
+        results.forEach((result) => {
+          categoryCache.set(result.cacheKey, {
+            fetchedAt,
+            source: 'category-api',
+            categories: result.categories,
+          });
+          categoryRetryAfterRef.current.delete(result.cacheKey);
+        });
+        saveArticleCategoryCache(categoryCache);
+        if (appMountedRef.current) setTopicMetadataVersion((version) => version + 1);
+      } catch (categoryError) {
+        if (categoryError.name !== 'AbortError') {
+          console.warn('Unable to load Wikipedia article categories.', categoryError);
+          entries.forEach((entry) => {
+            categoryRetryAfterRef.current.set(entry.cacheKey, Date.now() + 15 * 60 * 1000);
+          });
+          if (appMountedRef.current) {
+            setCategoryMetadataError('Some Wikipedia categories are unavailable; affected articles remain uncategorized.');
+          }
+        }
+      } finally {
+        categoryControllersRef.current.delete(controller);
+        entries.forEach((entry) => pendingCategoryKeysRef.current.delete(entry.cacheKey));
+      }
+    })).finally(() => {
+      if (appMountedRef.current) {
+        setCategoryMetadataLoading(categoryControllersRef.current.size > 0);
+      }
+    });
+  }, [graph.nodes]);
 
   useEffect(() => {
     if (!journeyExplorerOpen) return undefined;
@@ -901,13 +1396,23 @@ function App() {
     }
 
     const request = getWikipediaArticleRequest(selectedNode);
+    const categoryEntry = articleCategoryCacheRef.current.get(request.cacheKey);
+    const previewRequest = isArticleCategoryCacheFresh(categoryEntry)
+      ? getWikipediaArticleRequest(selectedNode, false)
+      : request;
     const cachedEntry = articlePreviewCacheRef.current.get(request.cacheKey);
     const cacheIsFresh = isArticlePreviewCacheFresh(cachedEntry);
     if (cachedEntry && !cacheIsFresh) articlePreviewCacheRef.current.delete(request.cacheKey);
     if (cacheIsFresh) {
+      const cachedPreview = mergePreviewResponseCategories(
+        cachedEntry.data,
+        request,
+        articleCategoryCacheRef.current,
+      );
+      if (cachedPreview.updated) setTopicMetadataVersion((version) => version + 1);
       setInspectorPreview({
         key: request.cacheKey,
-        data: cachedEntry.data,
+        data: cachedPreview.data,
         loading: false,
         error: '',
       });
@@ -922,8 +1427,15 @@ function App() {
       error: '',
     });
 
-    fetchWikipediaArticlePreview(request, controller.signal)
-      .then((data) => {
+    fetchWikipediaArticlePreview(previewRequest, controller.signal)
+      .then((previewData) => {
+        const categoryResult = mergePreviewResponseCategories(
+          previewData,
+          request,
+          articleCategoryCacheRef.current,
+        );
+        if (categoryResult.updated) setTopicMetadataVersion((version) => version + 1);
+        const data = categoryResult.data;
         const entry = { fetchedAt: Date.now(), data };
         articlePreviewCacheRef.current.set(request.cacheKey, entry);
         saveArticlePreviewCache(articlePreviewCacheRef.current);
@@ -957,7 +1469,7 @@ function App() {
     cyRef.current = cytoscape({
       container: cyContainer.current,
       elements: [],
-      style: createCytoscapeStyles(themeRef.current),
+      style: createCytoscapeStyles(themeRef.current, reducedMotionRef.current),
       layout: { name: 'cose', animate: false },
       wheelSensitivity: 0.25,
       minZoom: 0.2,
@@ -965,6 +1477,7 @@ function App() {
     });
 
     cyRef.current.on('mouseover', 'node', (event) => {
+      event.target.addClass('is-hovered');
       const originalEvent = event.originalEvent;
       if (originalEvent) {
         previewPointerRef.current = { x: originalEvent.clientX, y: originalEvent.clientY };
@@ -973,7 +1486,10 @@ function App() {
       showArticlePreview(event.target.data(), event.target.renderedPosition());
     });
 
-    cyRef.current.on('mouseout', 'node', schedulePreviewHide);
+    cyRef.current.on('mouseout', 'node', (event) => {
+      event.target.removeClass('is-hovered');
+      schedulePreviewHide();
+    });
 
     cyRef.current.on('tap', 'node', (event) => {
       hideArticlePreview();
@@ -1011,19 +1527,27 @@ function App() {
     const query = search.trim().toLowerCase();
     const visibleBackendIds = new Set(graph.nodes.filter((node) =>
       (!query || node.label.toLowerCase().includes(query))
-      && (!topicFilter || getNodeTopics(node).includes(topicFilter)),
+      && (!topicFilter || topicInfoByNodeId.get(String(node.id))?.topicIds.includes(topicFilter)),
     ).map((node) => String(node.id)));
     const backendNodeIds = new Set(graph.nodes.map((node) => String(node.id)));
     const backendEdgeIds = new Set(graph.edges.map((edge) => String(edge.id)));
+    const addedNodes = [];
+    const addedEdges = [];
 
     graph.nodes.forEach((node) => {
       const id = `node-${node.id}`;
       const size = Math.min(78, Math.max(50, 30 + Math.sqrt(node.visitCount || 1) * 8));
+      const topicInfo = topicInfoByNodeId.get(String(node.id))
+        || classifyArticleTopics(getNodeTopics(node));
       const data = {
         ...node,
         id,
         backendId: node.id,
         color: palette.nodeColors[node.readingStatus] || palette.nodeColors.unknown,
+        categories: topicInfo.categories,
+        topicIds: topicInfo.topicIds,
+        primaryTopic: topicInfo.primaryTopic,
+        topicColor: getTopicColor(themeRef.current, topicInfo.primaryTopic),
         size,
       };
       const existing = cy.getElementById(id);
@@ -1037,7 +1561,12 @@ function App() {
       const position = savedPosition || (initialLayoutDoneRef.current
         ? findAvailablePosition(cy, node, graph.edges)
         : undefined);
-      cy.add({ data, ...(position ? { position } : {}) });
+      const createdNode = cy.add({
+        data,
+        ...(position ? { position } : {}),
+      });
+      createdNode.style('opacity', reducedMotionRef.current ? 1 : 0);
+      addedNodes.push(createdNode);
     });
 
     graph.edges.forEach((edge) => {
@@ -1057,7 +1586,11 @@ function App() {
       const existing = cy.getElementById(id);
 
       if (existing.length) existing.data(data);
-      else cy.add({ data });
+      else {
+        const createdEdge = cy.add({ data });
+        createdEdge.style('opacity', reducedMotionRef.current ? 1 : 0);
+        addedEdges.push(createdEdge);
+      }
     });
 
     cy.nodes().forEach((node) => {
@@ -1095,8 +1628,10 @@ function App() {
         if (visibleElements.length) centerGraphAtDefaultZoom(cy, visibleElements);
         restoredViewRef.current = true;
         saveGraphPositions(cy, graphPositionsRef);
+        animateGraphAdditions(addedNodes, addedEdges, reducedMotionRef.current);
       });
       layout.run();
+      return;
     } else if (!restoredViewRef.current) {
       const visibleElements = cy.elements().filter((element) => element.style('display') !== 'none');
       if (visibleElements.length) {
@@ -1107,7 +1642,12 @@ function App() {
     } else {
       saveGraphPositions(cy, graphPositionsRef);
     }
-  }, [graph, search, topicFilter]);
+    animateGraphAdditions(addedNodes, addedEdges, reducedMotionRef.current);
+  }, [graph, search, topicFilter, topicInfoByNodeId]);
+
+  useEffect(() => {
+    if (cyRef.current) updateGraphSelectionHighlight(cyRef.current, selectedNode?.backendId);
+  }, [graph.nodes, graph.edges, selectedNode?.backendId]);
 
   const setStatus = async (status) => {
     if (!selectedNode) return;
@@ -1151,7 +1691,8 @@ function App() {
     cy.nodes().unselect();
     node.select();
     if (node.style('display') !== 'none') {
-      cy.animate({ center: { eles: node }, duration: 180 });
+      if (prefersReducedMotion) cy.center(node);
+      else cy.animate({ center: { eles: node }, duration: 180, easing: 'ease-out-cubic' });
     }
   };
   const toggleJourneyExplorer = () => {
@@ -1189,7 +1730,8 @@ function App() {
       cy.nodes().unselect();
       node.select();
       if (node.style('display') !== 'none') {
-        cy.animate({ center: { eles: node }, duration: 180 });
+        if (prefersReducedMotion) cy.center(node);
+        else cy.animate({ center: { eles: node }, duration: 180, easing: 'ease-out-cubic' });
       }
     }
     setJourneyExplorerOpen(false);
@@ -1210,9 +1752,24 @@ function App() {
   const inspectorArticle = selectedNode
     ? { ...selectedNode, thumbnailUrl: selectedPreviewData?.thumbnailUrl }
     : null;
+  const selectedTopicInfo = selectedNode
+    ? topicInfoByNodeId.get(String(selectedNode.backendId))
+      || classifyArticleTopics([
+        ...getNodeTopics(selectedNode),
+        ...(articleCategoryCacheRef.current.get(getWikipediaArticleRequest(selectedNode).cacheKey)?.categories || []),
+      ])
+    : null;
+  const hoverTopicId = hoverPreview
+    ? topicInfoByNodeId.get(String(hoverPreview.article.backendId))?.primaryTopic
+      || hoverPreview.article.primaryTopic
+    : '';
   const inspectorCategories = selectedNode
-    ? getPreviewCategories(selectedNode, selectedPreviewData)
+    ? normalizeCategoryTitles([
+      ...getPreviewCategories(selectedNode, selectedPreviewData),
+      ...(selectedTopicInfo?.categories || []),
+    ])
     : [];
+  const displayedInspectorCategories = inspectorCategories.slice(0, 12);
   const activeThemeLabel = theme === 'windows95' ? 'WIN95' : theme === 'analog' ? 'ANALOG' : 'CURRENT';
 
   return (
@@ -1338,13 +1895,21 @@ function App() {
               className="sidebar-control"
               value={topicFilter}
               onChange={(event) => setTopicFilter(event.target.value)}
-              disabled={topics.length === 0}
-              title={topics.length === 0 ? 'Topic metadata is not provided by the current API' : undefined}
             >
-              <option value="">{topics.length ? 'All topics' : 'No topic data'}</option>
-              {topics.map((topic) => <option key={topic} value={topic}>{topic}</option>)}
+              <option value="">All topics</option>
+              {topics.map((topic) => <option key={topic.id} value={topic.id}>{topic.name}</option>)}
             </select>
-            {topics.length === 0 && <p className="field-note">Topic metadata is not available yet.</p>}
+            {topicFilter && (
+              <button
+                type="button"
+                className="topic-filter-clear"
+                onClick={() => setTopicFilter('')}
+              >
+                SHOW ALL TOPICS
+              </button>
+            )}
+            {categoryMetadataLoading && <p className="field-note">Checking Wikipedia categories...</p>}
+            {categoryMetadataError && <p className="field-note topic-metadata-error">{categoryMetadataError}</p>}
 
             <label className="control-label" htmlFor="status-filter">READING STATUS</label>
             <select
@@ -1375,18 +1940,38 @@ function App() {
           <section className="sidebar-section legend-section">
             <h2 className="section-heading">GRAPH LEGEND</h2>
             <p className="legend-subheading">READING STATUS</p>
-            <div className="legend-list">
+            <div className="legend-list status-legend-list">
               <div><i className="legend-node legend-cyan" /><span>Currently reading</span></div>
               <div><i className="legend-node legend-green" /><span>Completed</span></div>
               <div><i className="legend-node legend-yellow" /><span>Unfinished</span></div>
               <div><i className="legend-node legend-purple" /><span>Saved for later</span></div>
             </div>
             <p className="legend-subheading relationship-heading">RELATIONSHIPS</p>
-            <div className="legend-list">
+            <div className="legend-list relationship-legend-list">
               <div><i className="legend-line line-cyan" /><span>Confirmed click</span></div>
               <div><i className="legend-line line-purple" /><span>Same-tab sequence</span></div>
               <div><i className="legend-line line-muted" /><span>Other relationship</span></div>
             </div>
+            <p className="legend-subheading topic-heading">ARTICLE TOPICS</p>
+            <div className="topic-legend" aria-label="Filter by article topic">
+              {topics.map((topic) => (
+                <button
+                  type="button"
+                  className={`topic-legend-item${topicFilter === topic.id ? ' is-active' : ''}`}
+                  key={topic.id}
+                  aria-pressed={topicFilter === topic.id}
+                  onClick={() => setTopicFilter((current) => (current === topic.id ? '' : topic.id))}
+                >
+                  <i
+                    className="topic-legend-swatch"
+                    style={{ '--topic-color': getTopicColor(theme, topic.id) }}
+                    aria-hidden="true"
+                  />
+                  <span>{topic.name}</span>
+                </button>
+              ))}
+            </div>
+            <p className="field-note">Node borders show topic; fills retain reading status.</p>
           </section>
 
           <section className="sidebar-section journey-launcher">
@@ -1470,6 +2055,16 @@ function App() {
                     <div className="article-preview-category">
                       <span>CATEGORY</span>
                       <strong>{getPreviewCategory(hoverPreview.article, hoverPreview.data) || 'Not available'}</strong>
+                    </div>
+                    <div className="article-preview-topic">
+                      <span>TOPIC</span>
+                      <strong
+                        style={{
+                          '--topic-color': getTopicColor(theme, hoverTopicId),
+                        }}
+                      >
+                        {getTopicName(hoverTopicId)}
+                      </strong>
                     </div>
                   </>
                 )}
@@ -1695,10 +2290,25 @@ function App() {
                     </div>
                   </dl>
                   <div className="inspector-category-block">
+                    <span>TOPIC GROUPS</span>
+                    <div className="topic-chip-list">
+                      {selectedTopicInfo?.topicIds.map((topicId) => (
+                        <span
+                          className={`topic-chip${topicId === selectedTopicInfo.primaryTopic ? ' is-primary' : ''}`}
+                          key={topicId}
+                          style={{ '--topic-color': getTopicColor(theme, topicId) }}
+                        >
+                          {getTopicName(topicId)}
+                          {topicId === selectedTopicInfo.primaryTopic ? ' (PRIMARY)' : ''}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="inspector-category-block">
                     <span>CATEGORIES / SUBJECTS</span>
                     {inspectorCategories.length ? (
                       <div className="inspector-category-list">
-                        {inspectorCategories.map((category) => (
+                        {displayedInspectorCategories.map((category) => (
                           <span className="inspector-category" key={category}>{category}</span>
                         ))}
                       </div>
@@ -1707,6 +2317,11 @@ function App() {
                         {selectedPreview?.loading
                           ? 'Loading categories...'
                           : 'No category metadata available.'}
+                      </p>
+                    )}
+                    {inspectorCategories.length > displayedInspectorCategories.length && (
+                      <p className="inspector-category-more">
+                        +{inspectorCategories.length - displayedInspectorCategories.length} MORE CATEGORIES
                       </p>
                     )}
                   </div>
