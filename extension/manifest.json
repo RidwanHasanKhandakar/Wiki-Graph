@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "WikiGraph",
+  "name": "WikiMind",
   "version": "1.0.0",
   "description": "Track your Wikipedia browsing journey as a graph.",
-  "permissions": ["activeTab", "storage", "tabs"],
+  "permissions": ["activeTab", "storage", "tabs", "webNavigation"],
   "host_permissions": ["https://*.wikipedia.org/*"],
   "background": {
     "service_worker": "background.js"

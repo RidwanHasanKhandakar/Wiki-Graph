@@ -74,6 +74,12 @@ Julius Caesar
 
 ---
 
+### Rabbit Hole Journey Explorer
+
+Reconstruct chronological article paths within the same browsing session and tab. Verified Wikipedia link clicks are distinguished from inferred same-tab visit sequences, while visits without reliable tab evidence remain separate. Search journeys by article title, filter by session or date, and select any visited article to inspect it.
+
+---
+
 ### Search
 
 Instantly search for any visited article.
